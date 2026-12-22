@@ -1,0 +1,150 @@
+rules_version = '2';
+
+// 테크뇽의 전설 — Firestore 보안 규칙
+// Firebase 콘솔 > Firestore Database > 규칙(Rules) 탭에 이 파일 내용을 통째로 붙여넣고 "게시"를 누르세요.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(me()));
+    }
+    function isMember() {
+      return signedIn() && exists(/databases/$(database)/documents/members/$(me()));
+    }
+    function myTeam() {
+      return get(/databases/$(database)/documents/members/$(me())).data.teamId;
+    }
+    function isMentorOf(stationId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/mentors/$(me()))
+        && get(/databases/$(database)/documents/mentors/$(me())).data.stationId == stationId;
+    }
+    function changedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    // ---------- 비밀값 (관리자만) ----------
+    match /adminSecret/{id} {
+      // 처음 한 번만, 아무도 만들지 않았을 때 관리자 비밀번호를 만들 수 있습니다.
+      allow create: if signedIn() && id == 'main'
+        && !exists(/databases/$(database)/documents/adminSecret/main)
+        && request.resource.data.keys().hasOnly(['secret'])
+        && request.resource.data.secret is string
+        && request.resource.data.secret.size() >= 6;
+      allow read, update: if isAdmin();
+    }
+    match /teamSecrets/{teamId}       { allow read, write: if isAdmin(); }
+    match /mentorSecrets/{stationId}  { allow read, write: if isAdmin(); }
+    match /scanCodes/{stationId}      { allow read, write: if isAdmin(); }
+    match /captchaAnswers/{stationId} { allow read, write: if isAdmin(); }
+
+    // ---------- 역할 ----------
+    match /admins/{userId} {
+      allow read: if signedIn() && me() == userId;
+      allow create: if signedIn() && me() == userId
+        && request.resource.data.keys().hasOnly(['secret', 'joinedAt'])
+        && request.resource.data.secret == get(/databases/$(database)/documents/adminSecret/main).data.secret;
+    }
+
+    match /members/{userId} {
+      allow read: if signedIn() && (me() == userId || isAdmin());
+      allow create, update: if signedIn() && me() == userId
+        && request.resource.data.keys().hasOnly(['teamId', 'secret', 'joinedAt'])
+        && request.resource.data.teamId is string
+        && exists(/databases/$(database)/documents/teamSecrets/$(request.resource.data.teamId))
+        && request.resource.data.secret == get(/databases/$(database)/documents/teamSecrets/$(request.resource.data.teamId)).data.secret;
+      allow delete: if isAdmin();
+    }
+
+    match /mentors/{userId} {
+      allow read: if signedIn() && (me() == userId || isAdmin());
+      allow create, update: if signedIn() && me() == userId
+        && request.resource.data.keys().hasOnly(['stationId', 'secret', 'joinedAt'])
+        && request.resource.data.stationId is string
+        && exists(/databases/$(database)/documents/mentorSecrets/$(request.resource.data.stationId))
+        && request.resource.data.secret == get(/databases/$(database)/documents/mentorSecrets/$(request.resource.data.stationId)).data.secret;
+      allow delete: if isAdmin();
+    }
+
+    // ---------- 공개 정보 ----------
+    match /config/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /teams/{teamId} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // 미션 내용: 그 건물 QR을 찍은 조, 그 건물 멘토, 관리자만 볼 수 있습니다.
+    match /missions/{stationId} {
+      allow read: if isAdmin()
+        || isMentorOf(stationId)
+        || (isMember() && exists(/databases/$(database)/documents/progress/$(myTeam() + '_' + stationId)));
+      allow write: if isAdmin();
+    }
+
+    // ---------- 진행 기록: 문서 이름은 "조ID_건물ID" ----------
+    match /progress/{pid} {
+      allow read: if isAdmin()
+        || (isMember() && resource.data.teamId == myTeam())
+        || isMentorOf(resource.data.stationId);
+
+      // QR 찍기: 건물 코드가 맞아야 기록이 생깁니다.
+      allow create: if isMember()
+        && request.resource.data.teamId == myTeam()
+        && pid == request.resource.data.teamId + '_' + request.resource.data.stationId
+        && request.resource.data.keys().hasOnly(['teamId', 'stationId', 'status', 'scanCode', 'scannedAt'])
+        && request.resource.data.status == 'scanned'
+        && exists(/databases/$(database)/documents/scanCodes/$(request.resource.data.stationId))
+        && request.resource.data.scanCode == get(/databases/$(database)/documents/scanCodes/$(request.resource.data.stationId)).data.code;
+
+      // 조가 할 수 있는 변경
+      allow update: if isMember() && resource.data.teamId == myTeam()
+        && request.resource.data.teamId == resource.data.teamId
+        && request.resource.data.stationId == resource.data.stationId
+        && (
+          // 1) 승인 요청
+          (resource.data.status == 'scanned' && request.resource.data.status == 'requested'
+            && changedOnly(['status', 'requestedAt']))
+          // 2) 그림 찾기 미션 정답 → 바로 승인
+          || (resource.data.status in ['scanned', 'requested'] && request.resource.data.status == 'approved'
+            && changedOnly(['status', 'approvedAt', 'approvedBy', 'captchaAnswer'])
+            && request.resource.data.approvedBy == 'captcha'
+            && exists(/databases/$(database)/documents/captchaAnswers/$(resource.data.stationId))
+            && request.resource.data.captchaAnswer == get(/databases/$(database)/documents/captchaAnswers/$(resource.data.stationId)).data.answer)
+          // 3) 숫자/부호 고르기 (한 번만)
+          || (resource.data.status == 'approved' && resource.data.get('choice', null) == null
+            && request.resource.data.choice in ['number', 'op']
+            && changedOnly(['choice', 'chosenAt']))
+        );
+
+      // 멘토가 할 수 있는 변경: 승인, 다시 하기
+      allow update: if isMentorOf(resource.data.stationId)
+        && (
+          (resource.data.status in ['scanned', 'requested'] && request.resource.data.status == 'approved'
+            && request.resource.data.approvedBy == me()
+            && changedOnly(['status', 'approvedAt', 'approvedBy']))
+          || (resource.data.status == 'requested' && request.resource.data.status == 'scanned'
+            && changedOnly(['status', 'rejectedAt']))
+        );
+
+      allow update, delete: if isAdmin();
+    }
+
+    // ---------- 최종 조합 ----------
+    match /finals/{teamId} {
+      allow read: if isAdmin() || (isMember() && myTeam() == teamId);
+      allow create, update: if isMember() && myTeam() == teamId
+        && get(/databases/$(database)/documents/config/game).data.finalOpen == true
+        && request.resource.data.keys().hasOnly(['order', 'valueText', 'submittedAt', 'submittedBy'])
+        && request.resource.data.order is list
+        && request.resource.data.order.size() <= 20;
+      allow delete: if isAdmin();
+    }
+  }
+}
