@@ -37,8 +37,6 @@ export const STATIONS = [
 // 미션이 없는 장소 (지도에 작은 표시만)
 export const LANDMARKS = [
   { note: '집결', x: 179, y: 430 },   // 어의관
-  { note: '출발', x: 197, y: 602 },   // 제1학생회관
-  { note: '출발', x: 687, y: 967 },   // 제2학생회관
 ];
 
 export const stationById = Object.fromEntries(STATIONS.map((s) => [s.id, s]));
