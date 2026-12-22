@@ -14,8 +14,11 @@ const S = {
   teams: {}, missions: {}, progress: [], finals: {}, answers: {},
   game: { finalOpen: false, allowConcat: false, notice: '' },
   codesReady: 0,
-  links: null, // 링크로 나눠주기 (불러온 뒤에만 채워짐)
+  links: null, // 멘토 링크와 건물 코드 (불러온 뒤에만 채워짐)
+  testInfo: null, // 테스트 조 입장 정보
+  testLoading: false,
 };
+const TEST_ID = 'test';
 const DEFAULT_TILES = Array.from({ length: 9 }, (_, i) => `assets/captcha/tile${i + 1}.svg`);
 const BASE = new URL('.', location.href).href;
 const links = {
@@ -132,7 +135,23 @@ async function commitInChunks(writes) {
   }
 }
 
-const teamList = () => Object.entries(S.teams).map(([id, t]) => ({ id, ...t })).sort((a, b) => (a.no ?? 0) - (b.no ?? 0));
+const teamListAll = () => Object.entries(S.teams).map(([id, t]) => ({ id, ...t })).sort((a, b) => (a.no ?? 0) - (b.no ?? 0));
+const teamList = () => teamListAll().filter((t) => t.id !== TEST_ID);
+
+// 조마다 직접 입력하는 6자리 입장 코드 (QR이 안 찍힐 때)
+async function ensureJoinCodes(ids) {
+  const secrets = await readAll('teamSecrets');
+  const writes = [];
+  for (const id of ids) {
+    const sec = secrets[id];
+    if (!sec || sec.code) continue;
+    const code = randomCode(6);
+    writes.push([doc(db, 'joinCodes', code), { teamId: id, secret: sec.secret }]);
+    writes.push([doc(db, 'teamSecrets', id), { ...sec, code }]);
+  }
+  if (writes.length) await commitInChunks(writes);
+  return writes.length / 2;
+}
 
 // ---------------------------------------------------------------- 준비하기
 function renderPrep() {
@@ -151,6 +170,7 @@ function renderPrep() {
     const added = writes.length / 2;
     if (!added) { toast(n < teams.length ? '조를 줄이려면 아래 목록에서 지워주세요.' : '이미 다 있어요.'); return; }
     await commitInChunks(writes);
+    await ensureJoinCodes(teamList().map((t) => t.id).concat(writes.filter(([r]) => r.path.startsWith('teams/')).map(([r]) => r.id)));
     toast(`${added}개 조를 만들었어요`);
   };
 
@@ -164,9 +184,10 @@ function renderPrep() {
       writes.push([doc(db, 'mentorSecrets', s.id), { secret: randomCode(12) }]);
     }
     const n = writes.length / 2;
-    if (!n) { toast('모든 장소 코드가 이미 있어요.'); return; }
-    await commitInChunks(writes);
-    toast(`${n}곳의 코드를 만들었어요`);
+    if (n) await commitInChunks(writes);
+    const t = await ensureJoinCodes(teamListAll().map((x) => x.id));
+    if (!n && !t) { toast('모든 코드가 이미 있어요.'); return; }
+    toast(`장소 ${n}곳, 조 입장 코드 ${t}개를 만들었어요`);
   };
 
   const resetProgress = async () => {
@@ -198,7 +219,7 @@ function renderPrep() {
       teams.length ? el('details', {}, el('summary', {}, `만든 조 ${teams.length}개 (이름 바꾸기, 지우기)`), el('div', { style: 'display:grid;gap:6px;margin-top:10px' }, ...teamRows)) : null),
     el('div', { class: 'box' },
       el('h2', {}, '2. 장소 코드 만들기'),
-      el('p', { class: 'hint' }, `장소마다 건물 QR 코드와 멘토 QR이 하나씩 생겨요. 지금 ${S.codesReady} / ${STATIONS.length}곳 준비됨.`),
+      el('p', { class: 'hint' }, `장소마다 건물 QR 코드와 멘토 QR이 하나씩 생기고, 조마다 직접 입력하는 입장 코드도 생겨요. 지금 장소 ${S.codesReady} / ${STATIONS.length}곳 준비됨.`),
       el('div', { class: 'inline' },
         el('button', { class: 'btn primary small', onclick: () => makeCodes(false) }, '빠진 코드 만들기'),
         el('button', { class: 'btn small ghost', onclick: () => makeCodes(true) }, '모두 새로 만들기'))),
@@ -212,6 +233,7 @@ function renderPrep() {
         el('button', { class: 'btn small', onclick: printTeams }, '조 QR 카드'),
         el('button', { class: 'btn small', onclick: printPosters }, '건물 QR 포스터'),
         el('button', { class: 'btn small', onclick: printMentors }, '멘토 QR 카드'))),
+    testBox(),
     linksBox(),
     el('div', { class: 'box' },
       el('h2', {}, '리허설이 끝나면'),
@@ -220,11 +242,42 @@ function renderPrep() {
   );
 }
 
-// QR 없이 링크로 입장하기 (테스트, 멘토에게 카톡으로 보내기)
+// 테스트용 조: QR 하나, 입력 코드 하나
+function testBox() {
+  const make = async () => {
+    S.testLoading = true; // 만드는 동안 자동으로 불러오지 않게
+    await setDoc(doc(db, 'teamSecrets', TEST_ID), { secret: randomCode(12) });
+    await ensureJoinCodes([TEST_ID]);
+    await setDoc(doc(db, 'teams', TEST_ID), { name: '테스트 조', no: 999, test: true });
+    S.testInfo = (await getDoc(doc(db, 'teamSecrets', TEST_ID))).data();
+    S.testLoading = false;
+    toast('테스트 조를 만들었어요');
+    render();
+  };
+  if (S.teams[TEST_ID] && !S.testInfo && !S.testLoading) {
+    S.testLoading = true;
+    getDoc(doc(db, 'teamSecrets', TEST_ID)).then((d) => { S.testInfo = d.data() || null; S.testLoading = false; render(); })
+      .catch(() => { S.testLoading = false; });
+  }
+  const info = S.testInfo;
+  return el('div', { class: 'box' },
+    el('h2', {}, '테스트하기'),
+    el('p', { class: 'hint' }, '테스트 조로 들어가서 직접 돌아볼 수 있어요. 테스트 조의 기록은 순위에 들어가지 않고, 리허설이 끝나면 "진행 기록 모두 지우기"로 함께 지워져요.'),
+    !S.teams[TEST_ID] ? el('div', { class: 'inline' }, el('button', { class: 'btn small primary', onclick: make }, '테스트 조 만들기')) : null,
+    S.teams[TEST_ID] && info ? el('div', { class: 'test-entry' },
+      qrSvg(links.team(TEST_ID, info.secret)),
+      el('div', { style: 'display:grid;gap:8px' },
+        el('p', {}, '휴대폰 카메라로 왼쪽 QR을 찍거나, 조 화면 첫 화면에서 아래 코드를 입력하세요.'),
+        el('div', { class: 'big-code' }, info.code || '코드 없음'),
+        el('div', { class: 'inline' }, el('button', { class: 'btn small', onclick: () => copyText(links.team(TEST_ID, info.secret)) }, '입장 링크 복사')))) : null,
+  );
+}
+
+// 멘토에게 카톡으로 보낼 링크, 테스트용 건물 코드
 function linksBox() {
   const load = async () => {
-    const [t, m, c] = await Promise.all([readAll('teamSecrets'), readAll('mentorSecrets'), readAll('scanCodes')]);
-    S.links = { t, m, c };
+    const [m, c] = await Promise.all([readAll('mentorSecrets'), readAll('scanCodes')]);
+    S.links = { m, c };
     render();
   };
   const row = (label, url, extra) => el('div', { class: 'link-row' },
@@ -234,12 +287,10 @@ function linksBox() {
     el('a', { class: 'btn small ghost', href: url, target: '_blank', rel: 'noopener' }, '열기'));
   const L = S.links;
   return el('div', { class: 'box' },
-    el('h2', {}, '5. QR 없이 링크로 들어가기'),
-    el('p', { class: 'hint' }, 'QR 카드 대신 링크를 카톡으로 보내도 돼요. 테스트할 때나 멘토에게 멘토 화면을 나눠줄 때 쓰세요. 링크에 비밀값이 들어 있으니 해당하는 사람에게만 보내세요.'),
-    !L ? el('div', { class: 'inline' }, el('button', { class: 'btn small primary', onclick: load }, '링크 불러오기')) : null,
-    L ? el('details', { open: true }, el('summary', {}, '조 입장 링크'),
-      el('div', { class: 'link-list' }, ...teamList().filter((t) => L.t[t.id]).map((t) => row(t.name, links.team(t.id, L.t[t.id].secret))))) : null,
-    L ? el('details', {}, el('summary', {}, '멘토 화면 링크'),
+    el('h2', {}, '멘토 링크와 건물 코드'),
+    el('p', { class: 'hint' }, '멘토 QR 카드 대신 멘토 화면 링크를 카톡으로 보내도 돼요. 링크에 비밀값이 들어 있으니 그 장소 멘토에게만 보내세요.'),
+    !L ? el('div', { class: 'inline' }, el('button', { class: 'btn small primary', onclick: load }, '불러오기')) : null,
+    L ? el('details', { open: true }, el('summary', {}, '멘토 화면 링크'),
       el('div', { class: 'link-list' }, ...STATIONS.filter((st) => L.m[st.id]).map((st) => row(`${st.no}. ${st.name}`, links.mentor(st.id, L.m[st.id].secret))))) : null,
     L ? el('details', {}, el('summary', {}, '건물 코드 (테스트용, 학생에게 미리 보내지 마세요)'),
       el('p', { class: 'hint' }, '조 화면 지도에서 장소를 누르고 아래 코드를 입력하면 QR을 찍은 것과 같아요.'),
@@ -384,7 +435,7 @@ function shrinkImage(file) {
 
 // ---------------------------------------------------------------- 실시간 현황
 function renderLive() {
-  const teams = teamList();
+  const teams = teamListAll();
   const byKey = Object.fromEntries(S.progress.map((p) => [`${p.teamId}_${p.stationId}`, p]));
   const pending = S.progress.filter((p) => p.status === 'requested')
     .sort((a, b) => (a.requestedAt?.seconds ?? 0) - (b.requestedAt?.seconds ?? 0));
@@ -536,6 +587,7 @@ function doPrint(pages) {
 }
 
 async function printTeams() {
+  await ensureJoinCodes(teamList().map((t) => t.id));
   const secrets = await readAll('teamSecrets');
   const teams = teamList().filter((t) => secrets[t.id]);
   if (!teams.length) { toast('먼저 조를 만들어주세요.', 'error'); return; }
@@ -543,7 +595,8 @@ async function printTeams() {
   for (let i = 0; i < teams.length; i += 9) {
     pages.push(el('div', { class: 'print-page print-cards' }, ...teams.slice(i, i + 9).map((t) => el('div', { class: 'print-card' },
       el('p', {}, '테크뇽의 전설'), el('h3', {}, t.name), qrSvg(links.team(t.id, secrets[t.id].secret)),
-      el('p', {}, '휴대폰 카메라로 찍어 입장하세요. 다른 조와 바꾸지 마세요.')))));
+      el('p', { class: 'card-code' }, secrets[t.id].code || ''),
+      el('p', {}, '휴대폰 카메라로 찍어 입장하세요. 안 찍히면 첫 화면에서 위 코드를 입력하세요.')))));
   }
   doPrint(pages);
 }

@@ -38,6 +38,11 @@ service cloud.firestore {
       allow read, update: if isAdmin();
     }
     match /teamSecrets/{teamId}       { allow read, write: if isAdmin(); }
+    // 입장 코드: 코드를 아는 사람만 그 코드 하나를 열어볼 수 있어요 (목록 보기는 관리자만)
+    match /joinCodes/{code} {
+      allow get: if signedIn();
+      allow list, write: if isAdmin();
+    }
     match /mentorSecrets/{stationId}  { allow read, write: if isAdmin(); }
     match /scanCodes/{stationId}      { allow read, write: if isAdmin(); }
     match /captchaAnswers/{stationId} { allow read, write: if isAdmin(); }

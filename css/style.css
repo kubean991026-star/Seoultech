@@ -113,8 +113,8 @@ label.field { display: grid; gap: 6px; font-size: 14px; color: var(--ink-soft); 
 .notice-bar { background: var(--water); color: #fff; padding: 8px 16px; font-size: 14px; flex: none; }
 
 .view { flex: 1; min-height: 0; position: relative; }
-.map-scroll { position: absolute; inset: 0; overflow: auto; -webkit-overflow-scrolling: touch; background: var(--paper-deep); overscroll-behavior: contain; }
-.map-canvas { position: relative; width: 1000px; }
+.map-scroll { position: absolute; inset: 0; overflow: auto; -webkit-overflow-scrolling: touch; background: var(--paper-deep); overscroll-behavior: contain; display: flex; touch-action: pan-x pan-y; }
+.map-canvas { position: relative; width: 1000px; flex: none; margin: auto; }
 .map-canvas > img { width: 100%; height: 100%; display: block; user-select: none; -webkit-user-drag: none; }
 
 .marker {
@@ -510,3 +510,14 @@ details.more > summary { font-size: 14px; color: var(--ink-soft); padding: 6px 0
 .quote-line { font-family: var(--display); font-size: 17px; line-height: 1.6; color: var(--water-deep); border-left: 3px solid var(--water); padding-left: 12px; }
 .quote-line span { font-family: var(--ui); font-size: 13px; color: var(--ink-soft); }
 .reveal-title { font-size: 21px; text-align: center; }
+
+.zoom { position: absolute; right: 10px; bottom: 10px; z-index: 5; display: grid; border: 1.5px solid var(--ink); border-radius: 4px; overflow: hidden; background: var(--paper-light); }
+.zoom button { border: 0; background: none; width: 48px; height: 44px; font-size: 22px; font-family: var(--display); }
+.zoom button + button { border-top: 1px solid var(--ink-faint); }
+.zoom button:last-child { font-size: 13px; font-family: var(--ui); }
+.test-entry { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+.test-entry svg { width: 160px; height: 160px; background: #fff; padding: 8px; }
+.big-code { font-family: var(--display); font-size: 36px; letter-spacing: .25em; }
+.card-code { font-size: 14pt !important; letter-spacing: .25em; }
+.intro details.more { text-align: center; }
+.intro .code-row input { text-align: center; }

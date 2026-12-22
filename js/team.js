@@ -110,6 +110,7 @@ function renderJoin() {
     el('h1', {}, '테크뇽의 전설'),
     el('p', { class: 'lead' }, '조 QR 카드를 찍으면 시작돼요.'),
     el('button', { class: 'btn primary block', onclick: () => scan('조 QR 카드 찍기', '조 QR 카드를 네모 안에 맞춰주세요') }, '조 QR 카드 찍기'),
+    joinCodeBox(),
     el('ol', { class: 'steps3', 'aria-label': '진행 방법' },
       el('li', {}, '건물에 가서 QR 찍기'),
       el('li', {}, '미션하고 도장 받기'),
@@ -117,6 +118,26 @@ function renderJoin() {
     el('button', { class: 'btn ghost', onclick: () => openStoryViewer({ doneLabel: '닫기' }) }, '전설 읽기'),
   ));
   if (!storySeen()) openStoryViewer({ doneLabel: '시작하기', onDone: markStorySeen });
+}
+
+function joinCodeBox() {
+  const input = el('input', { type: 'text', autocomplete: 'off', maxlength: '8', placeholder: '입장 코드 6자리', 'aria-label': '입장 코드' });
+  const go = el('button', { class: 'btn' }, '입장');
+  go.addEventListener('click', async () => {
+    const code = normalizeCode(input.value);
+    if (!code) return;
+    go.disabled = true; go.textContent = '확인 중…';
+    try {
+      const d = await getDoc(doc(db, 'joinCodes', code));
+      if (!d.exists()) { toast('입장 코드가 맞지 않아요. 조 카드에 적힌 코드를 확인하세요.', 'error'); return; }
+      await joinWithCheck(`${d.data().teamId}.${d.data().secret}`, true);
+    } catch {
+      toast('연결이 불안정해요. 다시 눌러주세요.', 'error');
+    } finally { go.disabled = false; go.textContent = '입장'; }
+  });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
+  return el('details', { class: 'more' }, el('summary', {}, 'QR이 안 찍히나요? 코드로 들어가기'),
+    el('div', { class: 'code-row', style: 'margin-top:8px' }, input, go));
 }
 
 // ---------------------------------------------------------------- 조 입장
@@ -244,9 +265,15 @@ function renderShell() {
     el('img', { src: 'assets/map.webp', alt: '서울과기대 캠퍼스 고지도', draggable: 'false' }),
     ...LANDMARKS.map((l) => el('div', { class: 'landmark', style: pos(l) }, l.note)),
     ui.markers);
-  ui.mapScroll = el('div', { class: 'map-scroll', 'aria-label': '캠퍼스 지도. 손가락으로 밀어서 움직일 수 있어요' }, canvas);
+  ui.canvas = canvas;
+  ui.mapScroll = el('div', { class: 'map-scroll', 'aria-label': '캠퍼스 지도. 밀어서 움직이고, 두 손가락으로 확대하거나 축소할 수 있어요' }, canvas);
+  const zoomBtn = (label, aria, fn) => el('button', { 'aria-label': aria, onclick: fn }, label);
+  ui.zoom = el('div', { class: 'zoom' },
+    zoomBtn('+', '지도 확대', () => zoomBy(1.4)),
+    zoomBtn('−', '지도 축소', () => zoomBy(1 / 1.4)),
+    zoomBtn('전체', '지도 전체 보기', () => zoomTo(fitWidth())));
   ui.nowBanner = el('button', { class: 'now-banner', hidden: true });
-  ui.mapView = el('div', { class: 'view' }, ui.mapScroll, ui.nowBanner,
+  ui.mapView = el('div', { class: 'view' }, ui.mapScroll, ui.nowBanner, ui.zoom,
     el('div', { class: 'legend', 'aria-hidden': 'true' },
       el('span', {}, el('i', { class: 'l-todo' }), '아직'),
       el('span', {}, el('i', { class: 'l-active' }), '진행 중'),
@@ -274,11 +301,65 @@ function renderShell() {
     ui.listView,
     ui.bottom));
 
+  setupPinch();
   requestAnimationFrame(() => {
     ui.mapScroll.scrollLeft = (ui.mapScroll.scrollWidth - ui.mapScroll.clientWidth) / 2;
     ui.mapScroll.scrollTop = (ui.mapScroll.scrollHeight - ui.mapScroll.clientHeight) / 2;
   });
   refresh();
+}
+
+// ---------------------------------------------------------------- 지도 확대/축소
+// 지도 그림 너비(px)를 바꾸는 방식이라 도장 표시는 항상 같은 크기로 보여요.
+const MAX_W = 2400;
+let mapW = 1000;
+const fitWidth = () => {
+  const sc = ui.mapScroll;
+  return Math.min(sc.clientWidth, sc.clientHeight * MAP_W / MAP_H);
+};
+function zoomTo(w, fx, fy) {
+  const sc = ui.mapScroll;
+  const next = Math.max(fitWidth(), Math.min(MAX_W, w));
+  // 손가락 사이(없으면 화면 가운데)를 기준으로 확대
+  if (fx == null) { fx = sc.clientWidth / 2; fy = sc.clientHeight / 2; }
+  const offX = ui.canvas.offsetLeft;
+  const offY = ui.canvas.offsetTop;
+  const cx = (sc.scrollLeft + fx - offX) / mapW;
+  const cy = (sc.scrollTop + fy - offY) / mapW;
+  mapW = next;
+  ui.canvas.style.width = `${next}px`;
+  sc.scrollLeft = cx * next + ui.canvas.offsetLeft - fx;
+  sc.scrollTop = cy * next + ui.canvas.offsetTop - fy;
+}
+const zoomBy = (k) => zoomTo(mapW * k);
+
+function setupPinch() {
+  const sc = ui.mapScroll;
+  let start = null;
+  const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const mid = (t) => {
+    const r = sc.getBoundingClientRect();
+    return [(t[0].clientX + t[1].clientX) / 2 - r.left, (t[0].clientY + t[1].clientY) / 2 - r.top];
+  };
+  sc.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) start = { d: dist(e.touches), w: mapW };
+  }, { passive: true });
+  sc.addEventListener('touchmove', (e) => {
+    if (!start || e.touches.length !== 2) return;
+    e.preventDefault();
+    const [x, y] = mid(e.touches);
+    zoomTo(start.w * dist(e.touches) / start.d, x, y);
+  }, { passive: false });
+  sc.addEventListener('touchend', (e) => { if (e.touches.length < 2) start = null; });
+  // 아이폰 사파리: 페이지 전체가 확대되지 않게
+  sc.addEventListener('gesturestart', (e) => e.preventDefault());
+  // 노트북 트랙패드 핀치(Ctrl+휠)
+  sc.addEventListener('wheel', (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    const r = sc.getBoundingClientRect();
+    zoomTo(mapW * Math.exp(-e.deltaY / 200), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
 }
 
 // 운영진이 정한 집결 시각까지 남은 시간
