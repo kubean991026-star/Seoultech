@@ -80,3 +80,8 @@ export function timeText(ts) {
 export function vibrate(pattern = 120) {
   try { navigator.vibrate?.(pattern); } catch { /* 지원하지 않는 기기 */ }
 }
+
+// 테크뇽 그림 (assets/char/이름.webp)
+export function charImg(name, cls = '', alt = '') {
+  return el('img', { src: `assets/char/${name}.webp`, class: `char ${cls}`.trim(), alt, decoding: 'async' });
+}

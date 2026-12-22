@@ -3,7 +3,7 @@ import {
   db, signIn, configured, isDenied,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, writeBatch, serverTimestamp,
 } from './fb.js';
-import { $, el, toast, confirmBox, randomCode, timeText } from './common.js';
+import { $, el, toast, confirmBox, randomCode, timeText, charImg } from './common.js';
 import { STATIONS, stationById } from './stations.js';
 import { OPS, evaluate, compare, renderValue, cardLabel } from './expr.js';
 
@@ -409,14 +409,14 @@ function scoreTeams() {
   return { ranked: ok, invalid: results.filter((r) => r.problem), missing: results.filter((r) => r.missing) };
 }
 
-function rankingList(ranked) {
+function rankingList(ranked, stage = false) {
   let rank = 0;
   let prev = null;
   return el('ol', { class: 'ranking' }, ...ranked.map((r, i) => {
     if (!prev || compare(prev, r.value) !== 0) rank = i + 1;
     prev = r.value;
     return el('li', {},
-      el('span', { class: 'rank' }, String(rank)),
+      stage && rank === 1 ? charImg('b09', 'rank-char', '1등') : el('span', { class: 'rank' }, String(rank)),
       el('span', { class: 'team' }, r.team.name),
       el('div', { style: 'display:grid;gap:6px' },
         el('div', { class: 'expr-line' }, ...r.cards.map((c) => el('span', { class: `card ${c.kind === 'op' ? 'op' : ''}` }, cardLabel(c)))),
@@ -459,8 +459,8 @@ function showStage(ranked) {
   const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   const wrap = el('div', { class: 'stage-view', onclick: close },
-    el('h1', {}, '테크뇽의 전설'),
-    ranked.length ? rankingList(ranked) : el('p', {}, '아직 제출한 조가 없어요.'),
+    el('div', { class: 'stage-head' }, charImg('c08', 'stage-flag'), el('h1', {}, '소원의 수식, 최종 순위')),
+    ranked.length ? rankingList(ranked, true) : el('p', {}, '아직 제출한 조가 없어요.'),
     el('p', { class: 'hint', style: 'text-align:center' }, '아무 곳이나 누르면 닫혀요.'));
   document.addEventListener('keydown', onKey);
   document.body.append(wrap);
