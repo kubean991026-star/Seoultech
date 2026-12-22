@@ -23,6 +23,10 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/mentors/$(me()))
         && get(/databases/$(database)/documents/mentors/$(me())).data.stationId == stationId;
     }
+    // 체험 모드: 운영진이 정한 체험 코드로 들어온 휴대폰은 자기만의 체험 조(demo_+아이디)를 가져요.
+    function isDemoMember() {
+      return isMember() && myTeam() == 'demo_' + me();
+    }
     function changedOnly(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
@@ -46,6 +50,7 @@ service cloud.firestore {
     match /mentorSecrets/{stationId}  { allow read, write: if isAdmin(); }
     match /scanCodes/{stationId}      { allow read, write: if isAdmin(); }
     match /captchaAnswers/{stationId} { allow read, write: if isAdmin(); }
+    match /demoSecret/{id}            { allow read, write: if isAdmin(); }
 
     // ---------- 역할 ----------
     match /admins/{userId} {
@@ -60,8 +65,14 @@ service cloud.firestore {
       allow create, update: if signedIn() && me() == userId
         && request.resource.data.keys().hasOnly(['teamId', 'secret', 'joinedAt'])
         && request.resource.data.teamId is string
-        && exists(/databases/$(database)/documents/teamSecrets/$(request.resource.data.teamId))
-        && request.resource.data.secret == get(/databases/$(database)/documents/teamSecrets/$(request.resource.data.teamId)).data.secret;
+        && (
+          (exists(/databases/$(database)/documents/teamSecrets/$(request.resource.data.teamId))
+            && request.resource.data.secret == get(/databases/$(database)/documents/teamSecrets/$(request.resource.data.teamId)).data.secret)
+          || (request.resource.data.teamId == 'demo_' + me()
+            && exists(/databases/$(database)/documents/demoSecret/main)
+            && get(/databases/$(database)/documents/demoSecret/main).data.code.size() >= 4
+            && request.resource.data.secret == get(/databases/$(database)/documents/demoSecret/main).data.code)
+        );
       allow delete: if isAdmin();
     }
 
@@ -83,6 +94,10 @@ service cloud.firestore {
     match /teams/{teamId} {
       allow read: if signedIn();
       allow write: if isAdmin();
+      // 체험 조는 그 휴대폰이 직접 만들어요
+      allow create: if signedIn() && teamId == 'demo_' + me() && isDemoMember()
+        && request.resource.data.keys().hasOnly(['name', 'no', 'demo'])
+        && request.resource.data.demo == true;
     }
 
     // 미션 내용: 그 건물 QR을 찍은 조, 그 건물 멘토, 관리자만 볼 수 있습니다.
@@ -108,6 +123,13 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/scanCodes/$(request.resource.data.stationId))
         && request.resource.data.scanCode == get(/databases/$(database)/documents/scanCodes/$(request.resource.data.stationId)).data.code;
 
+      // 체험 조: QR 없이 장소 열기
+      allow create: if isDemoMember()
+        && request.resource.data.teamId == myTeam()
+        && pid == request.resource.data.teamId + '_' + request.resource.data.stationId
+        && request.resource.data.keys().hasOnly(['teamId', 'stationId', 'status', 'scannedAt'])
+        && request.resource.data.status == 'scanned';
+
       // 조가 할 수 있는 변경
       allow update: if isMember() && resource.data.teamId == myTeam()
         && request.resource.data.teamId == resource.data.teamId
@@ -122,6 +144,10 @@ service cloud.firestore {
             && request.resource.data.approvedBy == 'captcha'
             && exists(/databases/$(database)/documents/captchaAnswers/$(resource.data.stationId))
             && request.resource.data.captchaAnswer == get(/databases/$(database)/documents/captchaAnswers/$(resource.data.stationId)).data.answer)
+          // 체험 조: 멘토 대신 직접 승인
+          || (isDemoMember() && resource.data.status in ['scanned', 'requested'] && request.resource.data.status == 'approved'
+            && request.resource.data.approvedBy == 'demo'
+            && changedOnly(['status', 'approvedAt', 'approvedBy']))
           // 3) 숫자/부호 고르기 (한 번만)
           || (resource.data.status == 'approved' && resource.data.get('choice', null) == null
             && request.resource.data.choice in ['number', 'op']
@@ -139,17 +165,18 @@ service cloud.firestore {
         );
 
       allow update, delete: if isAdmin();
+      allow delete: if isDemoMember() && resource.data.teamId == myTeam();
     }
 
     // ---------- 최종 조합 ----------
     match /finals/{teamId} {
       allow read: if isAdmin() || (isMember() && myTeam() == teamId);
       allow create, update: if isMember() && myTeam() == teamId
-        && get(/databases/$(database)/documents/config/game).data.finalOpen == true
+        && (isDemoMember() || get(/databases/$(database)/documents/config/game).data.finalOpen == true)
         && request.resource.data.keys().hasOnly(['order', 'valueText', 'submittedAt', 'submittedBy'])
         && request.resource.data.order is list
         && request.resource.data.order.size() <= 20;
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || (isDemoMember() && myTeam() == teamId);
     }
   }
 }

@@ -74,7 +74,8 @@ function start() {
   });
 
   onSnapshot(query(collection(db, 'progress'), where('stationId', '==', S.sid)), (snap) => {
-    S.rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    // 체험 조 기록은 멘토 화면에 보이지 않게
+    S.rows = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r) => !String(r.teamId).startsWith('demo_'));
     const fresh = S.rows.filter((r) => r.status === 'requested' && !S.seenRequests.has(r.id + (r.requestedAt?.seconds ?? '')));
     fresh.forEach((r) => S.seenRequests.add(r.id + (r.requestedAt?.seconds ?? '')));
     if (fresh.length && !S.first) { vibrate([120, 80, 120]); toast(`${teamName(fresh[0].teamId)} 승인 요청`); }

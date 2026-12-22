@@ -15,10 +15,9 @@ const S = {
   game: { finalOpen: false, allowConcat: false, notice: '' },
   codesReady: 0,
   links: null, // 멘토 링크와 건물 코드 (불러온 뒤에만 채워짐)
-  testInfo: null, // 테스트 조 입장 정보
-  testLoading: false,
+  demoCode: undefined, // 체험 코드 (불러오기 전에는 undefined)
 };
-const TEST_ID = 'test';
+const isDemoTeam = (id) => String(id).startsWith('demo_');
 const DEFAULT_TILES = Array.from({ length: 9 }, (_, i) => `assets/captcha/tile${i + 1}.svg`);
 const BASE = new URL('.', location.href).href;
 const links = {
@@ -109,7 +108,7 @@ const TABS = [
 ];
 
 function renderTabs() {
-  const pending = S.progress.filter((p) => p.status === 'requested').length;
+  const pending = S.progress.filter((p) => p.status === 'requested' && !isDemoTeam(p.teamId)).length;
   ui.tabs.replaceChildren(...TABS.map(([id, label]) => el('button', {
     role: 'tab', 'aria-selected': String(S.tab === id),
     onclick: () => { S.tab = id; render(); },
@@ -135,8 +134,9 @@ async function commitInChunks(writes) {
   }
 }
 
-const teamListAll = () => Object.entries(S.teams).map(([id, t]) => ({ id, ...t })).sort((a, b) => (a.no ?? 0) - (b.no ?? 0));
-const teamList = () => teamListAll().filter((t) => t.id !== TEST_ID);
+// 체험 조는 목록, 현황, 순위에서 빼요
+const teamList = () => Object.entries(S.teams).map(([id, t]) => ({ id, ...t }))
+  .filter((t) => !isDemoTeam(t.id)).sort((a, b) => (a.no ?? 0) - (b.no ?? 0));
 
 // 조마다 직접 입력하는 6자리 입장 코드 (QR이 안 찍힐 때)
 async function ensureJoinCodes(ids) {
@@ -185,16 +185,18 @@ function renderPrep() {
     }
     const n = writes.length / 2;
     if (n) await commitInChunks(writes);
-    const t = await ensureJoinCodes(teamListAll().map((x) => x.id));
+    const t = await ensureJoinCodes(teamList().map((x) => x.id));
     if (!n && !t) { toast('모든 코드가 이미 있어요.'); return; }
     toast(`장소 ${n}곳, 조 입장 코드 ${t}개를 만들었어요`);
   };
 
   const resetProgress = async () => {
-    const ok = await confirmBox({ title: '진행 기록을 모두 지울까요?', body: '모든 조의 도장, 고른 조각, 최종 제출이 지워져요. 조, 코드, 미션은 그대로 남아요. 리허설이 끝난 뒤에 쓰세요.', ok: '모두 지우기', danger: true });
+    const ok = await confirmBox({ title: '진행 기록을 모두 지울까요?', body: '모든 조의 도장, 고른 조각, 최종 제출과 체험 조 기록이 지워져요. 조, 코드, 미션은 그대로 남아요. 리허설이 끝난 뒤에 쓰세요.', ok: '모두 지우기', danger: true });
     if (!ok) return;
     const docs = [...(await getDocs(collection(db, 'progress'))).docs, ...(await getDocs(collection(db, 'finals'))).docs];
-    await commitInChunks(docs.map((d) => [d.ref, null]));
+    const demoTeams = (await getDocs(collection(db, 'teams'))).docs.filter((d) => isDemoTeam(d.id));
+    const demoMembers = (await getDocs(collection(db, 'members'))).docs.filter((d) => isDemoTeam(d.data().teamId));
+    await commitInChunks([...docs, ...demoTeams, ...demoMembers].map((d) => [d.ref, null]));
     await updateDoc(doc(db, 'config', 'game'), { finalOpen: false });
     toast(`기록 ${docs.length}건을 지웠어요`);
   };
@@ -233,7 +235,7 @@ function renderPrep() {
         el('button', { class: 'btn small', onclick: printTeams }, '조 QR 카드'),
         el('button', { class: 'btn small', onclick: printPosters }, '건물 QR 포스터'),
         el('button', { class: 'btn small', onclick: printMentors }, '멘토 QR 카드'))),
-    testBox(),
+    demoBox(),
     linksBox(),
     el('div', { class: 'box' },
       el('h2', {}, '리허설이 끝나면'),
@@ -242,34 +244,37 @@ function renderPrep() {
   );
 }
 
-// 테스트용 조: QR 하나, 입력 코드 하나
-function testBox() {
-  const make = async () => {
-    S.testLoading = true; // 만드는 동안 자동으로 불러오지 않게
-    await setDoc(doc(db, 'teamSecrets', TEST_ID), { secret: randomCode(12) });
-    await ensureJoinCodes([TEST_ID]);
-    await setDoc(doc(db, 'teams', TEST_ID), { name: '테스트 조', no: 999, test: true });
-    S.testInfo = (await getDoc(doc(db, 'teamSecrets', TEST_ID))).data();
-    S.testLoading = false;
-    toast('테스트 조를 만들었어요');
+// 체험 모드: 코드 하나로 누구나 자기만의 체험 조로 들어가요
+function demoBox() {
+  if (S.demoCode === undefined) {
+    S.demoCode = null;
+    getDoc(doc(db, 'demoSecret', 'main')).then((d) => { S.demoCode = d.exists() ? d.data().code : ''; render(); })
+      .catch(() => { S.demoCode = ''; render(); });
+  }
+  const input = el('input', { type: 'text', maxlength: '12', placeholder: '예: ST27DEMO', value: S.demoCode || '', style: 'max-width:220px;text-transform:uppercase' });
+  const save = async (code) => {
+    const c = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (c && c.length < 4) { toast('체험 코드는 4자 이상으로 정해주세요.', 'error'); return; }
+    await setDoc(doc(db, 'demoSecret', 'main'), { code: c });
+    S.demoCode = c;
+    toast(c ? `체험 코드를 ${c}로 정했어요` : '체험 모드를 껐어요');
     render();
   };
-  if (S.teams[TEST_ID] && !S.testInfo && !S.testLoading) {
-    S.testLoading = true;
-    getDoc(doc(db, 'teamSecrets', TEST_ID)).then((d) => { S.testInfo = d.data() || null; S.testLoading = false; render(); })
-      .catch(() => { S.testLoading = false; });
-  }
-  const info = S.testInfo;
+  const on = Boolean(S.demoCode);
+  const guide = `테크뇽의 전설 체험\n${BASE}\n첫 화면에서 "QR이 안 찍히나요? 코드로 들어가기"를 누르고 체험 코드 ${S.demoCode || ''}를 입력하세요.`;
   return el('div', { class: 'box' },
-    el('h2', {}, '테스트하기'),
-    el('p', { class: 'hint' }, '테스트 조로 들어가서 직접 돌아볼 수 있어요. 테스트 조의 기록은 순위에 들어가지 않고, 리허설이 끝나면 "진행 기록 모두 지우기"로 함께 지워져요.'),
-    !S.teams[TEST_ID] ? el('div', { class: 'inline' }, el('button', { class: 'btn small primary', onclick: make }, '테스트 조 만들기')) : null,
-    S.teams[TEST_ID] && info ? el('div', { class: 'test-entry' },
-      qrSvg(links.team(TEST_ID, info.secret)),
-      el('div', { style: 'display:grid;gap:8px' },
-        el('p', {}, '휴대폰 카메라로 왼쪽 QR을 찍거나, 조 화면 첫 화면에서 아래 코드를 입력하세요.'),
-        el('div', { class: 'big-code' }, info.code || '코드 없음'),
-        el('div', { class: 'inline' }, el('button', { class: 'btn small', onclick: () => copyText(links.team(TEST_ID, info.secret)) }, '입장 링크 복사')))) : null,
+    el('h2', {}, '체험 모드 (컨펌용)'),
+    el('p', { class: 'hint' }, '체험 코드를 입력한 휴대폰은 저마다 자기만의 "체험 조"가 생겨서, 여러 명이 동시에 처음부터 끝까지 해볼 수 있어요. 건물에 가지 않아도 장소를 열 수 있고, 멘토 승인도 직접 누를 수 있어요. 체험 조는 현황과 순위에 들어가지 않아요.'),
+    el('div', { class: 'inline' },
+      el('label', {}, '체험 코드 '), input,
+      el('button', { class: 'btn small primary', onclick: () => save(input.value) }, '저장'),
+      on ? el('button', { class: 'btn small ghost', onclick: () => save('') }, '체험 모드 끄기') : null),
+    on ? el('div', { class: 'demo-how' },
+      el('p', {}, '운영진에게 아래 코드와 사이트 주소를 보내주세요.'),
+      el('div', { class: 'big-code' }, S.demoCode),
+      el('p', { class: 'hint' }, `${BASE} 에 들어가서 첫 화면의 "QR이 안 찍히나요? 코드로 들어가기"에 위 코드를 입력하면 돼요.`),
+      el('div', { class: 'inline' }, el('button', { class: 'btn small', onclick: () => copyText(guide) }, '안내 문구 복사'))) : null,
+    S.demoCode === '' ? el('p', { class: 'hint' }, '지금은 꺼져 있어요. 코드를 정하면 켜져요. 행사 당일에는 꺼두는 걸 추천해요.') : null,
   );
 }
 
@@ -435,9 +440,9 @@ function shrinkImage(file) {
 
 // ---------------------------------------------------------------- 실시간 현황
 function renderLive() {
-  const teams = teamListAll();
+  const teams = teamList();
   const byKey = Object.fromEntries(S.progress.map((p) => [`${p.teamId}_${p.stationId}`, p]));
-  const pending = S.progress.filter((p) => p.status === 'requested')
+  const pending = S.progress.filter((p) => p.status === 'requested' && !isDemoTeam(p.teamId))
     .sort((a, b) => (a.requestedAt?.seconds ?? 0) - (b.requestedAt?.seconds ?? 0));
 
   const cell = (t, s) => {
