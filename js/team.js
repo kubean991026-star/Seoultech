@@ -59,6 +59,7 @@ async function boot() {
     return;
   }
   if (hash.j) await joinWithCheck(hash.j, false);
+  if (hash.demo) { await enterDemoFromLink(hash.demo); return; }
   if (hash.k) toast('멘토용 링크예요. 멘토 화면은 mentor.html에서 열려요.');
 
   let member = null;
@@ -130,6 +131,23 @@ async function joinDemo(code) {
   location.reload();
   return true;
 }
+// 운영진이 받은 체험 링크(#demo=코드)로 들어왔을 때
+async function enterDemoFromLink(raw) {
+  const code = normalizeCode(raw);
+  let cur = null;
+  try { cur = await getDoc(doc(db, 'members', S.uid)); } catch { /* 처음 들어오는 폰 */ }
+  const curTeam = cur?.exists() ? cur.data().teamId : null;
+  if (curTeam === `demo_${S.uid}`) { await enterTeam(curTeam); return; }
+  if (curTeam) {
+    const ok = await confirmBox({ title: '체험 화면으로 바꿀까요?', body: `지금 이 휴대폰은 ${await teamNameOf(curTeam)}로 들어와 있어요.`, ok: '체험하기' });
+    if (!ok) { await enterTeam(curTeam); return; }
+  }
+  if (!(await joinDemo(code))) {
+    toast('체험 링크가 맞지 않거나 체험 모드가 꺼져 있어요.', 'error');
+    if (curTeam) await enterTeam(curTeam); else renderJoin();
+  }
+}
+
 const isDemo = () => Boolean(S.teamId) && S.teamId === `demo_${S.uid}`;
 const canFinal = () => S.game.finalOpen || isDemo();
 

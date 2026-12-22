@@ -261,19 +261,23 @@ function demoBox() {
     render();
   };
   const on = Boolean(S.demoCode);
-  const guide = `테크뇽의 전설 체험\n${BASE}\n첫 화면에서 "QR이 안 찍히나요? 코드로 들어가기"를 누르고 체험 코드 ${S.demoCode || ''}를 입력하세요.`;
+  const demoLink = `${BASE}#demo=${S.demoCode || ''}`;
+  const guide = `테크뇽의 전설 학생 화면 체험\n아래 링크를 누르면 바로 체험할 수 있어요.\n${demoLink}`;
   return el('div', { class: 'box' },
     el('h2', {}, '체험 모드 (컨펌용)'),
-    el('p', { class: 'hint' }, '체험 코드를 입력한 휴대폰은 저마다 자기만의 "체험 조"가 생겨서, 여러 명이 동시에 처음부터 끝까지 해볼 수 있어요. 건물에 가지 않아도 장소를 열 수 있고, 멘토 승인도 직접 누를 수 있어요. 체험 조는 현황과 순위에 들어가지 않아요.'),
+    el('p', { class: 'hint' }, '학생 화면을 그대로 체험하는 링크를 만들어요. 휴대폰마다 따로 "체험 조"가 생겨서 여러 명이 동시에 해봐도 섞이지 않아요. 건물에 가지 않아도 장소를 누르면 미션을 열 수 있고, 멘토 승인도 직접 누를 수 있어요. 체험 기록은 현황과 순위에 들어가지 않아요.'),
     el('div', { class: 'inline' },
       el('label', {}, '체험 코드 '), input,
       el('button', { class: 'btn small primary', onclick: () => save(input.value) }, '저장'),
       on ? el('button', { class: 'btn small ghost', onclick: () => save('') }, '체험 모드 끄기') : null),
     on ? el('div', { class: 'demo-how' },
-      el('p', {}, '운영진에게 아래 코드와 사이트 주소를 보내주세요.'),
-      el('div', { class: 'big-code' }, S.demoCode),
-      el('p', { class: 'hint' }, `${BASE} 에 들어가서 첫 화면의 "QR이 안 찍히나요? 코드로 들어가기"에 위 코드를 입력하면 돼요.`),
-      el('div', { class: 'inline' }, el('button', { class: 'btn small', onclick: () => copyText(guide) }, '안내 문구 복사'))) : null,
+      el('div', { class: 'test-entry' },
+        qrSvg(demoLink),
+        el('div', { style: 'display:grid;gap:8px' },
+          el('p', {}, '운영진에게는 체험 링크만 보내면 돼요. 받은 사람이 링크를 누르면 학생 화면이 바로 열려요.'),
+          el('p', { class: 'hint' }, '옆에서 직접 보여줄 때는 이 QR을 휴대폰 카메라로 찍게 하세요.'),
+          el('div', { class: 'inline' }, el('button', { class: 'btn small primary', onclick: () => copyText(guide) }, '체험 링크 복사')),
+          el('p', { class: 'hint' }, `링크가 안 열리면 ${BASE} 첫 화면의 "코드로 들어가기"에 ${S.demoCode}를 입력해도 돼요.`)))) : null,
     S.demoCode === '' ? el('p', { class: 'hint' }, '지금은 꺼져 있어요. 코드를 정하면 켜져요. 행사 당일에는 꺼두는 걸 추천해요.') : null,
   );
 }
