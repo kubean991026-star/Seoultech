@@ -1,6 +1,6 @@
 // 전설 그림책 보기
 import { el, charImg } from './common.js';
-import { SCENES } from './story.js';
+import { SCENES as ALL } from './story.js';
 
 // [[글자|red]] → 색이 들어간 글자
 function richText(str) {
@@ -17,19 +17,22 @@ function richText(str) {
   return nodes;
 }
 
-export function openStoryViewer({ doneLabel = '시작하기', onDone = () => {} } = {}) {
+export function openStoryViewer({ doneLabel = '시작하기', onDone = () => {}, epilogue = false } = {}) {
+  const SCENES = ALL.filter((s) => Boolean(s.epilogue) === epilogue);
   let i = 0;
   const stage = el('div', { class: 'scene', 'aria-live': 'polite' });
   const dots = el('div', { class: 'dots', 'aria-hidden': 'true' });
   const prev = el('button', { class: 'btn ghost' }, '이전');
   const next = el('button', { class: 'btn primary' }, '다음');
+  const skip = el('button', { class: 'skip' }, '건너뛰기');
   const finish = () => { wrap.remove(); document.removeEventListener('keydown', onKey); onDone(); };
   const go = (n) => { i = Math.max(0, Math.min(SCENES.length - 1, n)); render(); };
+  skip.addEventListener('click', () => finish());
   prev.addEventListener('click', () => go(i - 1));
   next.addEventListener('click', () => (i === SCENES.length - 1 ? finish() : go(i + 1)));
 
   const wrap = el('div', { class: 'story-viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': '테크뇽의 전설' },
-    el('div', { class: 'story-top' }, dots, el('button', { class: 'skip', onclick: finish }, '건너뛰기')),
+    el('div', { class: 'story-top' }, dots, skip),
     stage,
     el('div', { class: 'story-nav' }, prev, next));
 
@@ -41,7 +44,7 @@ export function openStoryViewer({ doneLabel = '시작하기', onDone = () => {} 
     stage.replaceChildren(
       art,
       el('div', { class: 'scene-body' },
-        el('p', { class: 'chapter' }, `${i + 1} / ${SCENES.length}`),
+        SCENES.length > 1 ? el('p', { class: 'chapter' }, `${i + 1} / ${SCENES.length}`) : null,
         el('h2', {}, s.title),
         ...s.text.map((t) => el('p', { class: s.quote ? 'quote' : '' }, ...richText(t))),
         s.quote ? el('p', { class: 'note' }, '붕어방을 지키는 왜가리 왝슨') : null),
@@ -49,8 +52,9 @@ export function openStoryViewer({ doneLabel = '시작하기', onDone = () => {} 
     stage.classList.remove('turn');
     void stage.offsetWidth;
     stage.classList.add('turn');
-    dots.replaceChildren(...SCENES.map((_, k) => el('span', { class: k === i ? 'on' : '' })));
+    dots.replaceChildren(...(SCENES.length > 1 ? SCENES.map((_, k) => el('span', { class: k === i ? 'on' : '' })) : []));
     prev.style.visibility = i === 0 ? 'hidden' : 'visible';
+    skip.hidden = SCENES.length === 1;
     next.textContent = i === SCENES.length - 1 ? doneLabel : '다음';
   }
 

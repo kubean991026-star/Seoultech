@@ -3,7 +3,7 @@ import {
   db, signIn, configured, isDenied,
   doc, getDoc, setDoc, updateDoc, onSnapshot, collection, query, where, serverTimestamp,
 } from './fb.js';
-import { $, el, toast, confirmBox, readHash, clearHash, timeText, vibrate, charImg } from './common.js';
+import { $, el, toast, confirmBox, readHash, clearHash, timeText, vibrate } from './common.js';
 import { stationById } from './stations.js';
 import { OPS } from './expr.js';
 
@@ -48,8 +48,7 @@ function start() {
   ui.approved = el('div', { class: 'queue' });
   ui.reqTitle = el('h2', {}, '승인 요청');
   app.replaceChildren(
-    el('header', { class: 'with-char' }, charImg('b13', 'side'),
-      el('div', {}, el('p', {}, `${st?.no ?? ''}번 장소 멘토`), el('h1', {}, st?.name ?? S.sid), el('p', {}, st?.place ?? ''))),
+    el('header', {}, el('p', {}, `${st?.no ?? ''}번 장소 멘토`), el('h1', {}, st?.name ?? S.sid), el('p', {}, st?.place ?? '')),
     ui.mission,
     el('section', { style: 'display:grid;gap:10px' }, ui.reqTitle, ui.requested),
     el('section', { style: 'display:grid;gap:10px' }, el('h2', {}, 'QR만 찍은 조'),

@@ -14,6 +14,7 @@ const S = {
   teams: {}, missions: {}, progress: [], finals: {}, answers: {},
   game: { finalOpen: false, allowConcat: false, notice: '' },
   codesReady: 0,
+  links: null, // 링크로 나눠주기 (불러온 뒤에만 채워짐)
 };
 const DEFAULT_TILES = Array.from({ length: 9 }, (_, i) => `assets/captcha/tile${i + 1}.svg`);
 const BASE = new URL('.', location.href).href;
@@ -211,11 +212,52 @@ function renderPrep() {
         el('button', { class: 'btn small', onclick: printTeams }, '조 QR 카드'),
         el('button', { class: 'btn small', onclick: printPosters }, '건물 QR 포스터'),
         el('button', { class: 'btn small', onclick: printMentors }, '멘토 QR 카드'))),
+    linksBox(),
     el('div', { class: 'box' },
       el('h2', {}, '리허설이 끝나면'),
       el('p', { class: 'hint' }, '실제 행사 전에 테스트 기록을 지워요.'),
       el('div', { class: 'inline' }, el('button', { class: 'btn small danger', onclick: resetProgress }, '진행 기록 모두 지우기'))),
   );
+}
+
+// QR 없이 링크로 입장하기 (테스트, 멘토에게 카톡으로 보내기)
+function linksBox() {
+  const load = async () => {
+    const [t, m, c] = await Promise.all([readAll('teamSecrets'), readAll('mentorSecrets'), readAll('scanCodes')]);
+    S.links = { t, m, c };
+    render();
+  };
+  const row = (label, url, extra) => el('div', { class: 'link-row' },
+    el('span', { class: 'link-label' }, label),
+    extra ? el('span', { class: 'link-code' }, extra) : null,
+    el('button', { class: 'btn small', onclick: () => copyText(url) }, '링크 복사'),
+    el('a', { class: 'btn small ghost', href: url, target: '_blank', rel: 'noopener' }, '열기'));
+  const L = S.links;
+  return el('div', { class: 'box' },
+    el('h2', {}, '5. QR 없이 링크로 들어가기'),
+    el('p', { class: 'hint' }, 'QR 카드 대신 링크를 카톡으로 보내도 돼요. 테스트할 때나 멘토에게 멘토 화면을 나눠줄 때 쓰세요. 링크에 비밀값이 들어 있으니 해당하는 사람에게만 보내세요.'),
+    !L ? el('div', { class: 'inline' }, el('button', { class: 'btn small primary', onclick: load }, '링크 불러오기')) : null,
+    L ? el('details', { open: true }, el('summary', {}, '조 입장 링크'),
+      el('div', { class: 'link-list' }, ...teamList().filter((t) => L.t[t.id]).map((t) => row(t.name, links.team(t.id, L.t[t.id].secret))))) : null,
+    L ? el('details', {}, el('summary', {}, '멘토 화면 링크'),
+      el('div', { class: 'link-list' }, ...STATIONS.filter((st) => L.m[st.id]).map((st) => row(`${st.no}. ${st.name}`, links.mentor(st.id, L.m[st.id].secret))))) : null,
+    L ? el('details', {}, el('summary', {}, '건물 코드 (테스트용, 학생에게 미리 보내지 마세요)'),
+      el('p', { class: 'hint' }, '조 화면 지도에서 장소를 누르고 아래 코드를 입력하면 QR을 찍은 것과 같아요.'),
+      el('div', { class: 'link-list' }, ...STATIONS.filter((st) => L.c[st.id]).map((st) => row(`${st.no}. ${st.name}`, links.station(st.id, L.c[st.id].code), L.c[st.id].code)))) : null,
+  );
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = el('textarea', { style: 'position:fixed;opacity:0' }, text);
+    document.body.append(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  toast('링크를 복사했어요. 카톡에 붙여넣어 보내세요.');
 }
 
 // ---------------------------------------------------------------- 미션 입력
@@ -416,7 +458,7 @@ function rankingList(ranked, stage = false) {
     if (!prev || compare(prev, r.value) !== 0) rank = i + 1;
     prev = r.value;
     return el('li', {},
-      stage && rank === 1 ? charImg('b09', 'rank-char', '1등') : el('span', { class: 'rank' }, String(rank)),
+      el('span', { class: 'rank' }, String(rank)),
       el('span', { class: 'team' }, r.team.name),
       el('div', { style: 'display:grid;gap:6px' },
         el('div', { class: 'expr-line' }, ...r.cards.map((c) => el('span', { class: `card ${c.kind === 'op' ? 'op' : ''}` }, cardLabel(c)))),
@@ -432,7 +474,9 @@ function renderFinal() {
     input.addEventListener('change', () => updateDoc(doc(db, 'config', 'game'), { [key]: input.checked }).then(() => toast('바꿨어요')));
     return el('label', { class: 'switch' }, input, label);
   };
-  const notice = el('input', { type: 'text', value: S.game.notice || '', placeholder: '예: 3시 30분까지 어의관 앞으로 모여주세요' });
+  const gather = el('input', { type: 'time', value: S.game.gatherAt || '', style: 'width:140px' });
+  const saveGather = () => updateDoc(doc(db, 'config', 'game'), { gatherAt: gather.value || '' }).then(() => toast(gather.value ? `집결 시각을 ${gather.value}로 정했어요` : '집결 시각을 지웠어요'));
+  const notice = el('input', { type: 'text', value: S.game.notice || '', placeholder: '예: 비가 와서 운동장 미션은 체육관 안에서 해요' });
   const saveNotice = () => updateDoc(doc(db, 'config', 'game'), { notice: notice.value.trim() }).then(() => toast('공지를 바꿨어요'));
 
   ui.panel.replaceChildren(
@@ -441,6 +485,8 @@ function renderFinal() {
       toggle('finalOpen', '소원의 수식 열기 (끄면 제출 마감)'),
       toggle('allowConcat', '숫자끼리 이어 붙이기 허용 (9, 8 → 98)'),
       el('p', { class: 'hint' }, '이어 붙이기를 허용하면 숫자만 모으는 게 유리해져서 파란 조각을 고를 이유가 줄어들어요.'),
+      el('div', { class: 'inline' }, el('label', {}, '어의관 집결 시각 '), gather, el('button', { class: 'btn small', onclick: saveGather }, '저장'),
+        el('span', { class: 'hint' }, '정해두면 조 화면 위에 남은 시간이 보여요.')),
       el('label', { class: 'field' }, '조 화면 맨 위 공지', notice),
       el('div', { class: 'inline' }, el('button', { class: 'btn small', onclick: saveNotice }, '공지 올리기'),
         el('button', { class: 'btn small ghost', onclick: () => { notice.value = ''; saveNotice(); } }, '공지 내리기'))),

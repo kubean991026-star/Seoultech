@@ -7,7 +7,6 @@ import { $, el, toast, confirmBox, readHash, clearHash, normalizeCode, timeText,
 import { STATIONS, LANDMARKS, MAP_W, MAP_H, stationById } from './stations.js';
 import { OPS, evaluate, renderValue, toText, cardLabel } from './expr.js';
 import { openScanner } from './scanner.js';
-import { HOW_TO } from './story.js';
 import { openStoryViewer } from './storyview.js';
 
 const app = $('#app');
@@ -15,47 +14,81 @@ const S = {
   uid: null,
   teamId: null,
   teamName: '',
-  progress: {},          // 건물ID → 진행 기록
-  missions: {},          // 건물ID → 미션
+  progress: {},          // 장소ID → 진행 기록
+  missions: {},          // 장소ID → 미션
   game: { finalOpen: false, allowConcat: false, notice: '' },
   final: null,
-  sheetSid: null,        // 열려 있는 장소 시트
-  justStamped: null,     // 방금 도장이 찍힌 장소 (애니메이션용)
+  view: 'map',           // 'map' | 'list'
+  sheetSid: null,
+  justStamped: null,
+  revealSid: null,
   progressReady: null,
 };
 
-// ---------------------------------------------------------------- 시작
+const STORY_KEY = 'technyong-story-seen';
+const storySeen = () => { try { return localStorage.getItem(STORY_KEY) === '1'; } catch { return false; } };
+const markStorySeen = () => { try { localStorage.setItem(STORY_KEY, '1'); } catch { /* 저장이 안 되는 브라우저 */ } };
+
 boot();
 
+// 인터넷이 끊기면 위에 알려주기 (다시 연결되면 저장이 자동으로 이어짐)
+const offlineBar = el('div', { class: 'offline-bar', role: 'status', hidden: navigator.onLine },
+  '인터넷 연결이 끊겼어요. 다시 연결되면 자동으로 이어져요.');
+document.body.append(offlineBar);
+addEventListener('online', () => { offlineBar.hidden = true; });
+addEventListener('offline', () => { offlineBar.hidden = false; });
+
+// 버튼을 누르면 바로 "보내는 중"으로 바꾸고, 실패하면 되돌리기 (두 번 누르기 방지)
+async function busy(btn, text, fn) {
+  const before = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = text;
+  try { await fn(); } catch (e) { btn.disabled = false; btn.textContent = before; throw e; }
+}
+
+// ---------------------------------------------------------------- 시작
 async function boot() {
-  if (!configured) {
-    app.replaceChildren(el('div', { class: 'intro' },
-      el('h1', {}, '테크뇽의 전설'),
-      el('p', { class: 'lead' }, '아직 서버가 연결되지 않았어요. js/firebase-config.js에 Firebase 설정값을 넣어주세요.')));
-    return;
-  }
+  if (!configured) { showMessage('아직 서버가 연결되지 않았어요. js/firebase-config.js에 Firebase 설정값을 넣어주세요.'); return; }
   const hash = readHash();
   clearHash();
   if (hash.s) sessionStorage.setItem('pendingScan', hash.s);
-
   try {
     S.uid = (await signIn()).uid;
   } catch {
-    showFatal('인터넷 연결을 확인한 뒤 새로고침해 주세요.');
+    showMessage('인터넷 연결을 확인한 뒤 새로고침해 주세요.', true);
     return;
   }
-  if (hash.j) await joinTeam(hash.j, false);
-  if (hash.k) toast('멘토용 QR이에요. 멘토 화면은 mentor.html에서 열려요.');
+  if (hash.j) await joinWithCheck(hash.j, false);
+  if (hash.k) toast('멘토용 링크예요. 멘토 화면은 mentor.html에서 열려요.');
 
   let member = null;
   try { member = await getDoc(doc(db, 'members', S.uid)); } catch { /* 아래에서 처리 */ }
-  if (!member?.exists()) { renderIntro(); return; }
+  if (!member?.exists()) { renderJoin(); return; }
   await enterTeam(member.data().teamId);
 }
 
-function showFatal(text) {
+function showMessage(text, reload = false) {
   app.replaceChildren(el('div', { class: 'intro' }, el('h1', {}, '테크뇽의 전설'), el('p', { class: 'lead' }, text),
-    el('button', { class: 'btn primary', onclick: () => location.reload() }, '새로고침')));
+    reload ? el('button', { class: 'btn primary', onclick: () => location.reload() }, '새로고침') : null));
+}
+
+async function teamNameOf(id) {
+  try { const t = await getDoc(doc(db, 'teams', id)); return t.exists() ? t.data().name : id; } catch { return id; }
+}
+
+// 이미 다른 조로 들어와 있으면 바꿀지 먼저 묻기 (다른 조 카드를 잘못 찍는 실수 막기)
+async function joinWithCheck(payload, reload) {
+  const newTeam = payload.slice(0, payload.indexOf('.'));
+  let cur = null;
+  try { cur = await getDoc(doc(db, 'members', S.uid)); } catch { /* 처음 들어오는 폰 */ }
+  const curTeam = cur?.exists() ? cur.data().teamId : null;
+  if (curTeam === newTeam) { toast(`이미 ${await teamNameOf(newTeam)}로 들어와 있어요.`); return; }
+  if (curTeam) {
+    const [a, b] = await Promise.all([teamNameOf(curTeam), teamNameOf(newTeam)]);
+    const ok = await confirmBox({ title: `${b}로 바꿀까요?`, body: `지금 이 휴대폰은 ${a}예요. 다른 조의 카드를 잘못 찍었다면 취소하세요.`, ok: '바꾸기' });
+    if (!ok) return;
+  }
+  await joinTeam(payload, reload);
 }
 
 async function joinTeam(payload, reload = true) {
@@ -64,40 +97,26 @@ async function joinTeam(payload, reload = true) {
   const secret = payload.slice(dot + 1);
   try {
     await setDoc(doc(db, 'members', S.uid), { teamId, secret, joinedAt: serverTimestamp() });
-    if (reload) { location.reload(); return; }
+    if (reload) location.reload();
   } catch (e) {
     toast(isDenied(e) ? '조 QR이 올바르지 않아요. 운영진에게 알려주세요.' : '연결이 불안정해요. 다시 찍어주세요.', 'error');
   }
 }
 
-// ---------------------------------------------------------------- 처음 화면
-function howToNode() {
-  return el('ol', { class: 'howto' }, ...HOW_TO.map((t) => el('li', {}, t)));
-}
-
-const STORY_KEY = 'technyong-story-seen';
-const storySeen = () => { try { return localStorage.getItem(STORY_KEY) === '1'; } catch { return false; } };
-const markStorySeen = () => { try { localStorage.setItem(STORY_KEY, '1'); } catch { /* 저장이 안 되는 브라우저 */ } };
-
-function renderIntro() {
-  renderJoin();
-  if (!storySeen()) openStoryViewer({ doneLabel: '모험 시작하기', onDone: markStorySeen });
-}
-
+// ---------------------------------------------------------------- 입장 화면
 function renderJoin() {
   app.replaceChildren(el('div', { class: 'intro' },
     charImg('c01', 'intro-art', '과잠을 입은 테크뇽'),
     el('h1', {}, '테크뇽의 전설'),
-    el('p', { class: 'lead' }, '흩어진 뿔 조각을 찾아 소원의 수식을 완성하세요.'),
-    el('section', { class: 'scroll-art' }, el('h2', {}, '이렇게 해요'), howToNode()),
+    el('p', { class: 'lead' }, '조 QR 카드를 찍으면 시작돼요.'),
     el('button', { class: 'btn primary block', onclick: () => scan('조 QR 카드 찍기', '조 QR 카드를 네모 안에 맞춰주세요') }, '조 QR 카드 찍기'),
-    el('p', { class: 'note' }, '휴대폰 기본 카메라로 조 QR 카드를 찍어도 들어올 수 있어요.'),
-    el('button', { class: 'btn ghost small', onclick: () => openStoryViewer({ doneLabel: '닫기' }) }, '전설 다시 보기'),
+    el('ol', { class: 'steps3', 'aria-label': '진행 방법' },
+      el('li', {}, '건물에 가서 QR 찍기'),
+      el('li', {}, '미션하고 도장 받기'),
+      el('li', {}, '조각으로 가장 큰 수 만들기')),
+    el('button', { class: 'btn ghost', onclick: () => openStoryViewer({ doneLabel: '닫기' }) }, '전설 읽기'),
   ));
-}
-
-function openStory() {
-  openStoryViewer({ doneLabel: '지도로 돌아가기' });
+  if (!storySeen()) openStoryViewer({ doneLabel: '시작하기', onDone: markStorySeen });
 }
 
 // ---------------------------------------------------------------- 조 입장
@@ -126,7 +145,7 @@ async function enterTeam(teamId) {
       if (!S.missions[sid]) loadMission(sid);
       if (before && before.status !== 'approved' && d.status === 'approved') stamped = sid;
       if (before && before.status === 'requested' && d.status === 'scanned') {
-        toast('멘토가 한 번 더 해보라고 했어요. 미션을 다시 확인하세요.', 'error');
+        toast('멘토가 다시 해보라고 했어요.', 'error');
       }
     }
     resolveReady();
@@ -134,7 +153,6 @@ async function enterTeam(teamId) {
     if (stamped) {
       S.justStamped = stamped;
       vibrate([80, 60, 160]);
-      toast(`${stationById[stamped]?.name ?? ''}에서 뿔 조각을 찾았어요`);
       openStation(stamped);
     } else if (touchedOpen && sheetEl) {
       renderSheet();
@@ -142,7 +160,9 @@ async function enterTeam(teamId) {
   }, () => toast('기록을 불러오지 못했어요. 새로고침해 주세요.', 'error'));
 
   onSnapshot(doc(db, 'config', 'game'), (d) => {
+    const wasOpen = S.game.finalOpen;
     S.game = { finalOpen: false, allowConcat: false, notice: '', ...(d.data() || {}) };
+    if (!wasOpen && S.game.finalOpen && ui.bottom) toast('소원의 수식이 열렸어요. 아래 버튼을 눌러 만들어보세요.');
     refresh();
     if (finalView) renderFinal();
   });
@@ -171,50 +191,18 @@ async function loadMission(sid) {
   } catch { /* QR을 찍기 전에는 볼 수 없음 */ }
 }
 
-// ---------------------------------------------------------------- 메인 화면
-const ui = {};
-function renderShell() {
-  ui.count = el('div', { class: 'seal-count', 'aria-label': '받은 도장 수' });
-  ui.notice = el('div', { class: 'submitted', hidden: true, style: 'margin:12px 16px 0' });
-  ui.markers = el('div');
-  const canvas = el('div', { class: 'map-canvas', style: `aspect-ratio:${MAP_W} / ${MAP_H}` },
-    el('img', { src: 'assets/map.webp', alt: '서울과기대 캠퍼스 고지도', draggable: 'false' }),
-    ...LANDMARKS.map((l) => el('div', { class: 'landmark', style: pos(l) }, l.note)),
-    ui.markers,
-  );
-  ui.map = el('div', { class: 'map-scroll', 'aria-label': '캠퍼스 지도, 옆으로 밀어서 볼 수 있어요' }, canvas);
-  ui.hand = el('div', { class: 'hand' });
-  ui.journey = el('ol', { class: 'journey' });
-  ui.finalBtn = el('button', { class: 'btn seal', onclick: openFinal }, '소원의 수식');
-
-  app.replaceChildren(el('div', { class: 'team-app' },
-    el('header', { class: 'topbar' },
-      el('div', {}, el('h1', {}, '테크뇽의 전설'), el('div', { class: 'team-name' }, S.teamName)),
-      ui.count),
-    ui.notice,
-    ui.map,
-    el('section', { class: 'section' }, el('h2', {}, '모은 뿔 조각'), ui.hand),
-    el('section', { class: 'section' }, el('h2', {}, '여정'),
-      el('div', { class: 'free-route' }, charImg('i02', 'mini'), el('p', { class: 'note' }, '순서는 자유예요. 조원들과 동선을 정해서 돌아보세요.')),
-      ui.journey,
-      el('button', { class: 'btn ghost small', style: 'margin-top:14px', onclick: openStory }, '전설 다시 읽기')),
-    el('div', { class: 'bottombar' },
-      el('button', { class: 'btn primary', onclick: () => scan() }, 'QR 찍기'),
-      ui.finalBtn),
-  ));
-  // 지도 가운데로 스크롤
-  requestAnimationFrame(() => {
-    ui.map.scrollLeft = (ui.map.scrollWidth - ui.map.clientWidth) / 2;
-    ui.map.scrollTop = (ui.map.scrollHeight - ui.map.clientHeight) / 2;
-  });
-  refresh();
-}
-
-function pos(p) {
-  return `left:${(p.x / MAP_W * 100).toFixed(2)}%;top:${(p.y / MAP_H * 100).toFixed(2)}%`;
-}
-
+// ---------------------------------------------------------------- 상태 계산
 const statusOf = (sid) => S.progress[sid]?.status || 'locked';
+
+// 장소 하나의 단계: 0 QR 전, 1 미션 중, 2 확인 대기, 3 조각 고르기, 4 끝
+function stepOf(sid) {
+  const p = S.progress[sid];
+  if (!p) return 0;
+  if (p.status === 'scanned') return 1;
+  if (p.status === 'requested') return 2;
+  if (p.status === 'approved' && !p.choice) return 3;
+  return 4;
+}
 
 function pieceOf(sid) {
   const p = S.progress[sid];
@@ -225,54 +213,144 @@ function pieceOf(sid) {
     : { sid, kind: 'op', value: m.op };
 }
 
-function stateText(sid) {
-  const p = S.progress[sid];
-  switch (statusOf(sid)) {
-    case 'scanned': return '미션 진행 중';
-    case 'requested': return '승인 기다리는 중';
-    case 'approved': {
-      const piece = pieceOf(sid);
-      if (!p.choice) return '조각을 고르세요';
-      if (!piece) return '도장 완료';
-      return piece.kind === 'num' ? `빨간 조각 ${piece.value}` : `파란 조각 ${cardLabel(piece)}`;
-    }
-    default: return '';
-  }
+const pieceName = (c) => (c.kind === 'num' ? `숫자 ${c.value}` : `기호 ${cardLabel(c)}`);
+
+function chipOf(sid) {
+  const step = stepOf(sid);
+  if (step === 0) return { cls: 'todo', text: '아직' };
+  if (step === 1) return { cls: 'active', text: '미션 중' };
+  if (step === 2) return { cls: 'active', text: '확인 대기' };
+  if (step === 3) return { cls: 'choose', text: '조각 고르기' };
+  const c = pieceOf(sid);
+  return { cls: 'done', text: c ? pieceName(c) : '완료' };
+}
+
+function markerClass(sid) {
+  const step = stepOf(sid);
+  return step === 0 ? '' : step === 4 ? 'done' : 'active';
+}
+
+// ---------------------------------------------------------------- 메인 화면
+const ui = {};
+function renderShell() {
+  ui.progressLabel = el('div', { class: 'progress-label' });
+  ui.bar = el('span');
+  ui.segMap = el('button', { 'aria-pressed': 'true', onclick: () => setView('map') }, '지도');
+  ui.segList = el('button', { 'aria-pressed': 'false', onclick: () => setView('list') }, '장소 목록');
+  ui.notice = el('div', { class: 'notice-bar', hidden: true, role: 'status' });
+
+  ui.markers = el('div');
+  const canvas = el('div', { class: 'map-canvas', style: `aspect-ratio:${MAP_W} / ${MAP_H}` },
+    el('img', { src: 'assets/map.webp', alt: '서울과기대 캠퍼스 고지도', draggable: 'false' }),
+    ...LANDMARKS.map((l) => el('div', { class: 'landmark', style: pos(l) }, l.note)),
+    ui.markers);
+  ui.mapScroll = el('div', { class: 'map-scroll', 'aria-label': '캠퍼스 지도. 손가락으로 밀어서 움직일 수 있어요' }, canvas);
+  ui.nowBanner = el('button', { class: 'now-banner', hidden: true });
+  ui.mapView = el('div', { class: 'view' }, ui.mapScroll, ui.nowBanner,
+    el('div', { class: 'legend', 'aria-hidden': 'true' },
+      el('span', {}, el('i', { class: 'l-todo' }), '아직'),
+      el('span', {}, el('i', { class: 'l-active' }), '진행 중'),
+      el('span', {}, el('i', { class: 'l-done' }), '도장')));
+
+  ui.journey = el('ol', { class: 'journey' });
+  ui.listView = el('div', { class: 'view', hidden: true },
+    el('div', { class: 'list-scroll' },
+      el('p', { class: 'list-hint' }, '돌아보는 순서는 자유예요. 장소를 누르면 할 일이 나와요.'),
+      ui.journey));
+
+  ui.pieces = el('div', { class: 'pieces' });
+  ui.actions = el('div', { class: 'actions-row' });
+  ui.bottom = el('div', { class: 'bottom' }, ui.pieces, ui.actions);
+
+  app.replaceChildren(el('div', { class: 'team-app' },
+    el('header', { class: 'topbar' },
+      el('div', { class: 'top-row' },
+        el('div', {}, el('div', { class: 'team-name' }, S.teamName), el('h1', {}, '테크뇽의 전설')),
+        el('button', { class: 'btn ghost small', onclick: () => openStoryViewer({ doneLabel: '닫기' }) }, '전설 보기')),
+      el('div', { class: 'progress' }, ui.progressLabel, el('div', { class: 'bar' }, ui.bar)),
+      el('div', { class: 'segmented', role: 'group', 'aria-label': '보기 방식' }, ui.segMap, ui.segList)),
+    ui.notice,
+    ui.mapView,
+    ui.listView,
+    ui.bottom));
+
+  requestAnimationFrame(() => {
+    ui.mapScroll.scrollLeft = (ui.mapScroll.scrollWidth - ui.mapScroll.clientWidth) / 2;
+    ui.mapScroll.scrollTop = (ui.mapScroll.scrollHeight - ui.mapScroll.clientHeight) / 2;
+  });
+  refresh();
+}
+
+// 운영진이 정한 집결 시각까지 남은 시간
+function gatherText() {
+  const t = S.game.gatherAt;
+  if (!t || !/^\d{1,2}:\d{2}$/.test(t)) return '';
+  const [h, m] = t.split(':').map(Number);
+  const target = new Date(); target.setHours(h, m, 0, 0);
+  const min = Math.ceil((target - Date.now()) / 60000);
+  if (min <= 0) return '집결 시간이에요. 어의관으로 오세요';
+  if (min >= 60) return `${t}까지 어의관 집결`;
+  return `어의관 집결까지 ${min}분`;
+}
+setInterval(() => { if (ui.progressLabel) refresh(); }, 30000);
+
+function setView(v) {
+  S.view = v;
+  ui.mapView.hidden = v !== 'map';
+  ui.listView.hidden = v !== 'list';
+  ui.segMap.setAttribute('aria-pressed', String(v === 'map'));
+  ui.segList.setAttribute('aria-pressed', String(v === 'list'));
+}
+
+function pos(p) {
+  return `left:${(p.x / MAP_W * 100).toFixed(2)}%;top:${(p.y / MAP_H * 100).toFixed(2)}%`;
 }
 
 function refresh() {
   if (!ui.markers) return;
-  const done = STATIONS.filter((s) => statusOf(s.id) === 'approved').length;
-  ui.count.replaceChildren(el('span', { class: 'mini-seal mini' }, '통'), `${done} / ${STATIONS.length}`);
+  const done = STATIONS.filter((s) => stepOf(s.id) === 4).length;
+  ui.progressLabel.replaceChildren(el('span', {}, '찾은 조각 ', el('b', {}, `${done} / ${STATIONS.length}`)),
+    el('span', { class: 'clock' }, done === STATIONS.length ? '모두 찾았어요. 어의관으로 가세요' : gatherText()));
+  ui.bar.style.width = `${(done / STATIONS.length) * 100}%`;
 
   ui.notice.hidden = !S.game.notice;
   ui.notice.textContent = S.game.notice || '';
 
-  ui.markers.replaceChildren(...STATIONS.flatMap((s) => {
-    const st = statusOf(s.id);
-    return s.spots.map((p) => el('button', {
-      class: `marker ${st}`, style: pos(p),
-      'aria-label': `${s.no}번 ${s.name} ${stateText(s.id)}`,
-      onclick: () => openStation(s.id),
-    }, el('span', { class: 'disc' }, String(s.no)), p.label ? el('span', { class: 'label' }, p.label) : null));
-  }));
+  ui.markers.replaceChildren(...STATIONS.flatMap((s) => s.spots.map((p) => el('button', {
+    class: `marker ${markerClass(s.id)}`, style: pos(p),
+    'aria-label': `${s.no}번 ${s.name}, ${chipOf(s.id).text}`,
+    onclick: () => openStation(s.id),
+  }, el('span', { class: 'disc' }, String(s.no)), p.label ? el('span', { class: 'label' }, p.label) : null))));
 
-  const pieces = STATIONS.map((s) => pieceOf(s.id)).filter(Boolean);
-  ui.hand.replaceChildren(...(pieces.length
-    ? pieces.map((c) => el('span', { class: `card ${c.kind === 'op' ? 'op' : ''}`, title: stationById[c.sid].name }, cardLabel(c)))
-    : [el('div', { class: 'sign-art small' }, charImg('c07', 'sign-img'), el('span', { class: 'sign-text' }, '도장을 받으면 여기에 뿔 조각이 쌓여요'))]));
+  // 지금 하던 장소가 있으면 지도 위에 바로가기
+  const current = STATIONS.find((s) => [1, 2, 3].includes(stepOf(s.id)));
+  ui.nowBanner.hidden = !current;
+  if (current) {
+    const msg = { 1: '미션 중이에요', 2: '멘토 확인을 기다려요', 3: '조각을 골라주세요' }[stepOf(current.id)];
+    ui.nowBanner.replaceChildren(el('span', {}, el('b', {}, current.name), ` ${msg}`), el('span', { 'aria-hidden': 'true' }, '열기'));
+    ui.nowBanner.onclick = () => openStation(current.id);
+  }
 
   ui.journey.replaceChildren(...STATIONS.map((s) => {
-    const st = statusOf(s.id);
-    const cls = st === 'approved' ? 'done' : st === 'locked' ? '' : 'seen';
+    const chip = chipOf(s.id);
+    const cls = markerClass(s.id);
     return el('li', { class: cls },
       el('button', { onclick: () => openStation(s.id) },
         el('span', { class: 'num' }, String(s.no)),
         el('span', {}, el('span', { class: 'name' }, s.name), el('span', { class: 'place' }, s.place)),
-        el('span', { class: 'state' }, stateText(s.id))));
+        el('span', { class: `chip ${chip.cls}` }, chip.text)));
   }));
 
-  ui.finalBtn.classList.toggle('locked', !S.game.finalOpen);
+  const pieces = STATIONS.map((s) => pieceOf(s.id)).filter(Boolean);
+  ui.pieces.replaceChildren(el('span', { class: 'pieces-label' }, '내 조각'),
+    ...(pieces.length
+      ? pieces.map((c) => el('span', { class: `card ${c.kind === 'op' ? 'op' : ''}`, title: stationById[c.sid].name }, cardLabel(c)))
+      : [el('span', { class: 'empty' }, '도장을 받으면 여기에 모여요')]));
+
+  ui.actions.replaceChildren(...(S.game.finalOpen
+    ? [el('button', { class: 'btn', onclick: () => scan() }, 'QR 찍기'),
+      el('button', { class: 'btn seal', onclick: openFinal }, '소원의 수식 만들기')]
+    : [el('button', { class: 'btn primary', onclick: () => scan() }, 'QR 찍기')]));
 }
 
 // ---------------------------------------------------------------- QR
@@ -282,7 +360,7 @@ function scan(title = '건물 QR 찍기', hint = '건물에 붙은 QR을 네모 
 
 async function handleQrText(text) {
   const h = readHash(text);
-  if (h.j) { await joinTeam(h.j, true); return; }
+  if (h.j) { await joinWithCheck(h.j, true); return; }
   if (h.s) {
     if (!S.teamId) { toast('먼저 조 QR 카드를 찍어주세요.', 'error'); return; }
     handleStationPayload(h.s);
@@ -311,7 +389,6 @@ async function scanStation(sid, code) {
     await loadMission(sid);
     openStation(sid);
   } catch (e) {
-    // 이미 기록이 있는 경우일 수 있으니 한 번 확인
     try {
       const existing = await getDoc(doc(db, 'progress', `${S.teamId}_${sid}`));
       if (existing.exists()) { S.progress[sid] = existing.data(); refresh(); openStation(sid); return; }
@@ -323,9 +400,10 @@ async function scanStation(sid, code) {
 // ---------------------------------------------------------------- 장소 시트
 let sheetEl = null;
 let captchaState = null;
+let pick = null; // 조각 고르기에서 누른 것
 
 function openStation(sid) {
-  if (S.sheetSid !== sid) captchaState = null;
+  if (S.sheetSid !== sid) { captchaState = null; pick = null; }
   S.sheetSid = sid;
   if (!sheetEl) {
     sheetEl = el('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true' });
@@ -340,6 +418,16 @@ function closeSheet() {
   sheetEl = null;
   S.sheetSid = null;
   captchaState = null;
+  pick = null;
+}
+
+function stepper(step) {
+  // 0 QR 찍기 → 1 미션 → 2 도장(멘토 확인) → 3 조각 고르기 → 4 끝
+  const names = ['QR 찍기', '미션', '도장', '조각'];
+  return el('ol', { class: 'stepper', 'aria-label': '진행 단계' }, ...names.map((n, i) => el('li', {
+    class: i < step ? 'done' : i === step ? 'now' : '',
+    'aria-current': i === step ? 'step' : null,
+  }, n)));
 }
 
 function renderSheet() {
@@ -347,91 +435,112 @@ function renderSheet() {
   const s = stationById[sid];
   const p = S.progress[sid];
   const m = S.missions[sid];
-  const st = statusOf(sid);
+  const step = stepOf(sid);
   const parts = [
     el('div', { class: 'sheet-head' },
-      el('div', {}, el('div', { class: 'route' }, `${s.no}번 장소`), el('h2', {}, s.name), el('div', { class: 'note' }, s.place)),
+      el('div', {}, el('div', { class: 'route' }, `${s.no}번 장소`), el('h2', {}, s.name), el('div', { class: 'help' }, s.place)),
       el('button', { class: 'close-x', 'aria-label': '닫기', onclick: closeSheet }, '×')),
+    stepper(step),
   ];
 
-  if (st === 'locked') {
-    const input = el('input', { type: 'text', inputmode: 'text', autocomplete: 'off', maxlength: '8', placeholder: '코드 6자리', 'aria-label': 'QR 아래 코드' });
+  if (step === 0) {
+    const input = el('input', { type: 'text', autocomplete: 'off', maxlength: '8', placeholder: '코드 6자리', 'aria-label': 'QR 아래 코드' });
     parts.push(
-      el('div', { class: 'with-char' }, charImg('b14', 'side'), el('p', {}, '이 장소에 도착하면 건물에 붙은 QR을 찍어 시험을 확인하세요.')),
+      el('p', {}, '이 장소에 도착하면 건물에 붙은 QR을 찍으세요. 미션이 열려요.'),
       el('button', { class: 'btn primary block', onclick: () => { closeSheet(); scan(); } }, 'QR 찍기'),
-      el('p', { class: 'note' }, '카메라가 안 되면 QR 아래 적힌 코드를 입력하세요.'),
-      el('div', { class: 'code-row' }, input,
-        el('button', { class: 'btn', onclick: () => input.value.trim() && scanStation(sid, input.value) }, '확인')),
+      el('details', { class: 'more' }, el('summary', {}, '카메라가 안 되나요?'),
+        el('p', { class: 'help', style: 'margin:6px 0 8px' }, 'QR 아래에 적힌 코드 6자리를 입력하세요.'),
+        el('div', { class: 'code-row' }, input,
+          el('button', { class: 'btn', onclick: async (e) => {
+            const btn = e.currentTarget;
+            if (!input.value.trim()) return;
+            btn.disabled = true; btn.textContent = '확인 중…';
+            await scanStation(sid, input.value);
+            btn.disabled = false; btn.textContent = '확인';
+          } }, '확인'))),
     );
-  } else {
-    parts.push(missionBox(sid, m));
   }
 
-  if (st === 'scanned' && p.rejectedAt) {
-    parts.push(el('div', { class: 'with-char' }, charImg('b07', 'side'), el('p', {}, '멘토가 한 번 더 해보래요. 시험을 다시 확인하고 승인 요청을 눌러주세요.')));
-  }
-  if (st === 'scanned' && m?.type === 'captcha') parts.push(captchaBox(sid, m));
-  else if (st === 'scanned') {
-    parts.push(
-      el('button', { class: 'btn seal block', onclick: () => requestApproval(sid) }, '시험 통과, 승인 요청'),
-      el('p', { class: 'note' }, '멘토에게 결과를 보여주고 버튼을 누르세요. 멘토가 확인하면 도장이 찍히고 뿔 조각이 나타나요.'),
-    );
-  }
-  if (st === 'requested') {
-    parts.push(el('div', { class: 'with-char' }, charImg('b10', 'side'), el('div', { class: 'waiting' }, '멘토 승인을 기다리는 중이에요')));
-  }
-  if (st === 'approved') {
-    const seal = el('div', { class: 'big-seal' + (S.justStamped === sid ? ' stamp-in' : '') }, '통', el('br'), '과');
-    S.justStamped = null;
-    parts.push(el('div', { class: 'stamp-stage' }, charImg(p.choice ? 'b05' : 'b11', 'stamp-char'), seal));
-    if (!p.choice) parts.push(chooseBox(sid, m));
+  if (step === 1) {
+    if (p.rejectedAt) parts.push(el('p', { class: 'alert', role: 'alert' }, '멘토가 다시 해보라고 했어요. 미션을 한 번 더 확인하세요.'));
+    parts.push(missionBox(sid, m));
+    if (m?.type === 'captcha') parts.push(captchaBox(sid, m));
     else {
-      const piece = pieceOf(sid);
-      parts.push(el('div', { class: 'inline', style: 'display:flex;gap:12px;align-items:center' },
-        el('span', { class: 'note' }, '가져간 뿔 조각'),
-        piece ? el('span', { class: `card ${piece.kind === 'op' ? 'op' : ''}` }, cardLabel(piece)) : null));
+      parts.push(
+        el('button', { class: 'btn seal block', onclick: (e) => requestApproval(sid, e.currentTarget) }, '멘토에게 확인 요청'),
+        el('p', { class: 'help' }, '미션을 마쳤으면 누르고, 멘토에게 화면을 보여주세요.'),
+      );
     }
   }
-  sheetEl.replaceChildren(...parts);
+
+  if (step === 2) {
+    parts.push(missionBox(sid, m),
+      el('div', { class: 'status-box', role: 'status' }, el('span', { class: 'dot' }), '멘토 확인을 기다리는 중이에요. 멘토에게 이 화면을 보여주세요.'));
+  }
+
+  if (step === 3) {
+    const celebrate = S.justStamped === sid;
+    S.justStamped = null;
+    parts.push(el('div', { class: 'stamp-stage' },
+      celebrate ? charImg('b11', 'stamp-char', '기뻐하는 테크뇽') : null,
+      el('div', { class: 'big-seal' + (celebrate ? ' stamp-in' : '') }, '통', el('br'), '과')));
+    parts.push(chooseBox(sid, m));
+  }
+
+  if (step === 4) {
+    const c = pieceOf(sid);
+    parts.push(
+      el('div', { class: 'stamp-stage' }, el('div', { class: 'big-seal' }, '통', el('br'), '과')),
+      el('div', { class: 'inline', style: 'display:flex;gap:12px;align-items:center;justify-content:center' },
+        el('span', {}, '가져간 조각'),
+        c ? el('span', { class: `card ${c.kind === 'op' ? 'op' : ''}` }, cardLabel(c)) : null),
+      el('button', { class: 'btn block', onclick: closeSheet }, '지도로 돌아가기'),
+    );
+  }
+  sheetEl.replaceChildren(...parts.filter(Boolean));
 }
 
 function missionBox(sid, m) {
   const reveal = S.revealSid === sid;
   S.revealSid = null;
-  if (!m) return el('div', { class: 'mission' }, el('p', { class: 'note' }, '시험을 불러오는 중이에요…'));
+  if (!m) return el('div', { class: 'mission' }, el('p', { class: 'help' }, '미션을 불러오는 중이에요…'));
   return el('div', { class: 'mission' + (reveal ? ' reveal' : '') },
-    el('h3', {}, m.title || '이 건물의 시험'),
-    el('p', {}, m.text || '멘토의 안내를 따라주세요.'));
+    el('h3', {}, m.title || '미션'),
+    m.text ? el('p', {}, m.text) : el('p', { class: 'help' }, '멘토의 안내를 따라주세요.'));
 }
 
-async function requestApproval(sid) {
+async function requestApproval(sid, btn) {
   try {
-    await updateDoc(doc(db, 'progress', `${S.teamId}_${sid}`), { status: 'requested', requestedAt: serverTimestamp() });
+    await busy(btn, '보내는 중…', () => updateDoc(doc(db, 'progress', `${S.teamId}_${sid}`), { status: 'requested', requestedAt: serverTimestamp() }));
   } catch {
     toast('요청을 보내지 못했어요. 다시 눌러주세요.', 'error');
   }
 }
 
 function chooseBox(sid, m) {
-  if (!m) return el('p', { class: 'note' }, '조각을 불러오는 중이에요…');
+  if (!m) return el('p', { class: 'help' }, '조각을 불러오는 중이에요…');
   const opLabel = OPS[m.op]?.label ?? m.op;
-  const pick = async (choice) => {
-    const label = choice === 'number' ? `빨간 조각 ${m.number}` : `파란 조각 ${opLabel}`;
-    const ok = await confirmBox({ title: `${label}을 가져갈까요?`, body: '한 번 고르면 바꿀 수 없어요.', ok: '가져가기' });
-    if (!ok) return;
+  const take = el('button', { class: 'btn primary block', disabled: !pick },
+    pick === 'number' ? `숫자 ${m.number} 가져가기` : pick === 'op' ? `기호 ${opLabel} 가져가기` : '조각을 하나 고르세요');
+  take.addEventListener('click', async () => {
+    if (!pick) return;
     try {
-      await updateDoc(doc(db, 'progress', `${S.teamId}_${sid}`), { choice, chosenAt: serverTimestamp() });
-      toast(`${label}을 가져갔어요`);
+      await busy(take, '가져가는 중…', () => updateDoc(doc(db, 'progress', `${S.teamId}_${sid}`), { choice: pick, chosenAt: serverTimestamp() }));
     } catch {
       toast('이미 다른 조원이 골랐거나 연결이 끊겼어요.', 'error');
     }
-  };
+  });
+  const option = (kind, big, label, cls) => el('button', {
+    class: cls, 'aria-pressed': String(pick === kind),
+    onclick: () => { pick = kind; renderSheet(); },
+  }, el('span', { class: 'big' }, big), el('span', {}, label));
   return el('div', { style: 'display:grid;gap:12px' },
-    el('p', {}, '이 건물의 뿔 조각을 빨간 조각과 파란 조각 중 하나로만 가져갈 수 있어요.'),
+    el('h3', { class: 'reveal-title' }, '뿔 조각이 모습을 드러냈어요'),
+    el('p', {}, '숫자 조각과 기호 조각 중 하나만 가져갈 수 있어요. 고른 뒤에는 바꿀 수 없어요.'),
     el('div', { class: 'choose' },
-      el('button', { class: 'num', onclick: () => pick('number') }, el('span', { class: 'big' }, String(m.number)), el('span', {}, '빨간 조각 (숫자)')),
-      el('button', { class: 'op', onclick: () => pick('op') }, el('span', { class: 'big' }, opLabel), el('span', {}, `파란 조각 (${OPS[m.op]?.name ?? '기호'})`)),
-    ));
+      option('number', String(m.number), '숫자 조각', 'num'),
+      option('op', opLabel, `기호 조각 (${OPS[m.op]?.name ?? ''})`, 'op')),
+    take);
 }
 
 // 그림 찾기 미션
@@ -456,7 +565,6 @@ function captchaBox(sid, m) {
       if (isDenied(e)) {
         cs.picked.clear();
         cs.lockUntil = Date.now() + 15000;
-        toast('아직 아니에요. 그림을 다시 살펴보세요.', 'error');
         const t = setInterval(() => { if (!sheetEl || Date.now() > cs.lockUntil) clearInterval(t); if (sheetEl) renderSheet(); }, 1000);
       } else toast('연결이 불안정해요. 다시 눌러주세요.', 'error');
       renderSheet();
@@ -468,11 +576,11 @@ function captchaBox(sid, m) {
       class: 'tile' + (cs.picked.has(i) ? ' on' : ''), 'aria-pressed': String(cs.picked.has(i)), 'aria-label': `${i + 1}번 그림`,
       onclick: () => { cs.picked.has(i) ? cs.picked.delete(i) : cs.picked.add(i); renderSheet(); },
     }, el('img', { src, alt: '' })))),
-    left > 0 ? el('div', { class: 'with-char', style: 'padding:8px 12px 0' }, charImg('b07', 'side'), el('p', {}, '아직 아니에요. 그림을 다시 살펴보세요.')) : null,
-    el('div', { class: 'foot' }, el('small', {}, '해당하는 그림을 모두 고른 뒤 확인을 누르세요.'), submit));
+    left > 0 ? el('p', { class: 'err', role: 'alert', style: 'padding:8px 12px 0' }, '틀렸어요. 그림을 다시 살펴보고 15초 뒤에 다시 골라주세요.') : null,
+    el('div', { class: 'foot' }, el('small', {}, '해당하는 그림을 모두 고르고 확인을 누르세요.'), submit));
 }
 
-// ---------------------------------------------------------------- 최종 조합
+// ---------------------------------------------------------------- 소원의 수식
 let finalView = null;
 let order = null;
 
@@ -481,7 +589,7 @@ function ownedPieces() {
 }
 
 function openFinal() {
-  if (!S.game.finalOpen) { toast('조각을 다 모아 어의관에 오면 소원의 수식이 열려요.'); return; }
+  if (!S.game.finalOpen) return;
   const owned = new Set(ownedPieces().map((c) => c.sid));
   order = (S.final?.order || []).filter((sid) => owned.has(sid));
   finalView = el('div', { class: 'final', role: 'dialog', 'aria-modal': 'true', 'aria-label': '소원의 수식' });
@@ -499,9 +607,9 @@ function renderFinal() {
   const cards = order.map((sid) => bySid[sid]);
   const res = cards.length ? evaluate(cards, { allowConcat: S.game.allowConcat }) : null;
 
-  const result = el('div', { class: 'result' });
-  if (!res) result.append(el('span', { class: 'note' }, '아래 뿔 조각을 순서대로 눌러 수식을 이으세요.'));
-  else if (res.ok) result.append(el('span', { class: 'note' }, '지금 수식의 답'), renderValue(res.value));
+  const result = el('div', { class: 'result', 'aria-live': 'polite' });
+  if (!res) result.append(el('span', { class: 'help' }, '아래 조각을 순서대로 누르면 수식이 만들어져요.'));
+  else if (res.ok) result.append(el('span', { class: 'help' }, '답'), renderValue(res.value));
   else result.append(el('span', { class: 'err' }, res.error));
 
   const submit = el('button', { class: 'btn seal', disabled: !(res && res.ok) || !S.game.finalOpen }, '이 수식으로 제출');
@@ -509,38 +617,39 @@ function renderFinal() {
     const ok = await confirmBox({ title: '이 수식으로 제출할까요?', body: `답: ${toText(res.value)}. 마감 전까지는 다시 제출할 수 있어요.`, ok: '제출' });
     if (!ok) return;
     try {
-      await setDoc(doc(db, 'finals', S.teamId), { order, valueText: toText(res.value), submittedAt: serverTimestamp(), submittedBy: S.uid });
+      const first = !S.final;
+      await busy(submit, '제출하는 중…', () => setDoc(doc(db, 'finals', S.teamId), { order, valueText: toText(res.value), submittedAt: serverTimestamp(), submittedBy: S.uid }));
       toast('제출했어요');
+      if (first) openStoryViewer({ epilogue: true, doneLabel: '닫기' });
     } catch (e) {
       toast(isDenied(e) ? '제출 시간이 끝났어요.' : '연결이 불안정해요. 다시 눌러주세요.', 'error');
     }
   });
 
-  const submitted = S.final ? el('div', { class: 'submitted with-char' }, charImg('b17', 'side'),
-    el('span', {}, `제출한 수식의 답: ${S.final.valueText}`, S.final.submittedAt ? ` (${timeText(S.final.submittedAt)})` : '')) : null;
-
-  finalView.replaceChildren(
-    el('div', { class: 'row-head' }, el('div', { class: 'with-char' }, charImg('b18', 'side'), el('h2', {}, '소원의 수식')), el('button', { class: 'close-x', 'aria-label': '닫기', onclick: closeFinal }, '×')),
-    el('div', { class: 'expr', 'aria-label': '이은 수식' }, ...(cards.length
+  finalView.replaceChildren(...[
+    el('div', { class: 'row-head' }, el('h2', {}, '소원의 수식'), el('button', { class: 'close-x', 'aria-label': '닫기', onclick: closeFinal }, '×')),
+    el('p', { class: 'quote-line' }, '"어떤 순서로 모으느냐에 따라 답이 완전히 달라진다는 걸."', el('span', {}, ' 왝슨')),
+    el('p', { class: 'help' }, '모은 조각을 이어 가장 큰 수를 만드세요. 놓인 조각을 누르면 빠져요.'),
+    el('div', { class: 'expr', 'aria-label': '만든 수식' }, ...(cards.length
       ? cards.map((c, i) => el('button', {
-        class: `card ${c.kind === 'op' ? 'op' : ''}`, 'aria-label': `${cardLabel(c)} 빼기`,
+        class: `card ${c.kind === 'op' ? 'op' : ''}`, 'aria-label': `${pieceName(c)} 빼기`,
         onclick: () => { order.splice(i, 1); renderFinal(); },
       }, cardLabel(c)))
-      : [el('span', { class: 'placeholder' }, '아직 이은 조각이 없어요')])),
+      : [el('span', { class: 'placeholder' }, '비어 있어요')])),
     result,
-    el('div', {}, el('h3', { style: 'font-size:19px;margin-bottom:10px' }, '가진 뿔 조각'),
-      el('div', { class: 'hand' }, ...(pieces.length ? pieces.map((c) => el('button', {
-        class: `card ${c.kind === 'op' ? 'op' : ''} ${order.includes(c.sid) ? 'used' : ''}`,
-        disabled: order.includes(c.sid), 'aria-label': `${cardLabel(c)} 넣기`,
-        onclick: () => { order.push(c.sid); renderFinal(); },
-      }, cardLabel(c), el('span', { class: 'from' }, stationById[c.sid].name))) : [el('span', { class: 'empty' }, '가져간 뿔 조각이 없어요.')]))),
-    el('div', { class: 'rules', style: 'margin-top:12px' },
-      el('p', {}, S.game.allowConcat ? '빨간 조각끼리 붙이면 이어 쓴 수가 돼요. 예를 들어 9 다음에 8을 놓으면 98이에요.' : '빨간 조각과 빨간 조각 사이에는 꼭 파란 조각이 있어야 해요.'),
-      el('p', {}, '^를 먼저, 그다음 ×와 ÷, 마지막으로 +와 −를 계산해요. 괄호는 없어요.'),
-      el('p', {}, '모든 조각을 다 쓰지 않아도 돼요. 수식에 놓인 조각을 누르면 빠져요.')),
-    ...(submitted ? [submitted] : []),
+    el('div', { class: 'hand', style: 'display:flex;flex-wrap:wrap;gap:8px 8px;padding-bottom:18px' }, ...(pieces.length ? pieces.map((c) => el('button', {
+      class: `card ${c.kind === 'op' ? 'op' : ''} ${order.includes(c.sid) ? 'used' : ''}`,
+      disabled: order.includes(c.sid), 'aria-label': `${pieceName(c)} 넣기`,
+      onclick: () => { order.push(c.sid); renderFinal(); },
+    }, cardLabel(c), el('span', { class: 'from' }, stationById[c.sid].name))) : [el('span', { class: 'help' }, '가져간 조각이 없어요.')])),
     el('div', { class: 'actions' },
       el('button', { class: 'btn ghost', onclick: () => { order = []; renderFinal(); } }, '모두 빼기'),
       submit),
-  );
+    S.final ? el('p', { class: 'submitted' }, `제출한 답: ${S.final.valueText}`, S.final.submittedAt ? ` (${timeText(S.final.submittedAt)})` : '') : null,
+    el('details', { class: 'more' }, el('summary', {}, '계산 규칙'),
+      el('div', { class: 'rules', style: 'margin-top:6px' },
+        el('p', {}, S.game.allowConcat ? '숫자끼리 붙이면 이어 쓴 수가 돼요. 9 다음에 8을 놓으면 98이에요.' : '숫자와 숫자 사이에는 꼭 기호가 있어야 해요.'),
+        el('p', {}, '^를 먼저, 그다음 ×와 ÷, 마지막으로 +와 −를 계산해요. 괄호는 없어요.'),
+        el('p', {}, '모든 조각을 다 쓰지 않아도 돼요. 답이 같으면 먼저 제출한 조가 앞서요.'))),
+  ].filter(Boolean));
 }
