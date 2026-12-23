@@ -51,6 +51,7 @@ service cloud.firestore {
     match /scanCodes/{stationId}      { allow read, write: if isAdmin(); }
     match /captchaAnswers/{stationId} { allow read, write: if isAdmin(); }
     match /demoSecret/{id}            { allow read, write: if isAdmin(); }
+    match /quizAnswers/{stationId}    { allow read, write: if isAdmin(); }
 
     // ---------- 역할 ----------
     match /admins/{userId} {
@@ -144,6 +145,17 @@ service cloud.firestore {
             && request.resource.data.approvedBy == 'captcha'
             && exists(/databases/$(database)/documents/captchaAnswers/$(resource.data.stationId))
             && request.resource.data.captchaAnswer == get(/databases/$(database)/documents/captchaAnswers/$(resource.data.stationId)).data.answer)
+          // 2-1) 퀴즈 정답 → 바로 승인 (정답 목록 중 하나와 같아야 함)
+          || (resource.data.status in ['scanned', 'requested'] && request.resource.data.status == 'approved'
+            && changedOnly(['status', 'approvedAt', 'approvedBy', 'quizAnswer'])
+            && request.resource.data.approvedBy == 'quiz'
+            && exists(/databases/$(database)/documents/quizAnswers/$(resource.data.stationId))
+            && request.resource.data.quizAnswer in get(/databases/$(database)/documents/quizAnswers/$(resource.data.stationId)).data.answers)
+          // 2-2) QR 찾기 미션: 진짜 QR을 찍은 것 자체가 미션이라 바로 승인
+          || (resource.data.status == 'scanned' && request.resource.data.status == 'approved'
+            && changedOnly(['status', 'approvedAt', 'approvedBy'])
+            && request.resource.data.approvedBy == 'qr'
+            && get(/databases/$(database)/documents/missions/$(resource.data.stationId)).data.type == 'scan')
           // 체험 조: 멘토 대신 직접 승인
           || (isDemoMember() && resource.data.status in ['scanned', 'requested'] && request.resource.data.status == 'approved'
             && request.resource.data.approvedBy == 'demo'
@@ -166,6 +178,21 @@ service cloud.firestore {
 
       allow update, delete: if isAdmin();
       allow delete: if isDemoMember() && resource.data.teamId == myTeam();
+    }
+
+    // ---------- 사진 미션: 조가 올린 사진 (작게 줄여서 저장) ----------
+    match /photos/{pid} {
+      allow read: if isAdmin()
+        || (isMember() && resource.data.teamId == myTeam())
+        || isMentorOf(resource.data.stationId);
+      allow create, update: if isMember()
+        && request.resource.data.teamId == myTeam()
+        && pid == request.resource.data.teamId + '_' + request.resource.data.stationId
+        && exists(/databases/$(database)/documents/progress/$(pid))
+        && request.resource.data.keys().hasOnly(['teamId', 'stationId', 'data', 'at'])
+        && request.resource.data.data is string
+        && request.resource.data.data.size() < 900000;
+      allow delete: if isAdmin() || (isDemoMember() && resource.data.teamId == myTeam());
     }
 
     // ---------- 최종 조합 ----------

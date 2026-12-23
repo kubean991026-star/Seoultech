@@ -246,3 +246,18 @@ export function renderValue(v) {
 export function cardLabel(card) {
   return card.kind === 'op' ? (OPS[card.value]?.label ?? card.value) : String(card.value);
 }
+
+// 얻은 순서대로 숫자와 기호를 번갈아 잇기 (숫자로 시작, 짝이 안 맞아 남는 조각은 탈락)
+// pieces: 얻은 순서대로 정렬된 [{ kind: 'num'|'op', value, ... }]
+export function autoArrange(pieces) {
+  const nums = pieces.filter((p) => p.kind === 'num');
+  const ops = pieces.filter((p) => p.kind === 'op');
+  const k = Math.min(nums.length, ops.length + 1);
+  const used = [];
+  for (let i = 0; i < k; i++) {
+    used.push(nums[i]);
+    if (i < k - 1) used.push(ops[i]);
+  }
+  const usedSet = new Set(used);
+  return { used, dropped: pieces.filter((p) => !usedSet.has(p)) };
+}

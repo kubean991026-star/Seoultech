@@ -525,3 +525,57 @@ details.more > summary { font-size: 14px; color: var(--ink-soft); padding: 6px 0
 .demo-bar .btn { min-height: 32px; padding: 4px 10px; font-size: 13px; }
 .demo-how { display: grid; gap: 8px; border-top: 1px dashed var(--ink-faint); padding-top: 12px; }
 .demo-bar .btn { white-space: nowrap; flex: none; }
+
+/* ---------- 지도 번호: 바탕을 35%만 칠해서 뒤의 지도가 비치게 ---------- */
+.marker .disc { background: rgba(244, 238, 221, .35); border: 2px dashed rgba(46, 42, 36, .75); color: var(--ink); text-shadow: 0 0 3px rgba(244, 238, 221, .9); }
+.marker.active .disc { background: rgba(111, 136, 174, .35); border: 2px solid var(--ink); color: var(--ink); }
+.marker.done .disc { border-radius: 5px; transform: rotate(-8deg); }
+.marker.done.num .disc { background: rgba(200, 111, 113, .35); border: 2px solid var(--seal-deep); color: var(--seal-deep); }
+.marker.done.op .disc { background: rgba(111, 136, 174, .35); border: 2px solid var(--water-deep); color: var(--water-deep); }
+
+/* 범례: 진행 막대 옆 */
+.progress-label { align-items: center; }
+.progress-label .legend { position: static; display: flex; gap: 8px; background: none; border: 0; padding: 0; font-size: 12px; color: var(--ink-soft); }
+.progress-label .legend > span { display: inline-flex; align-items: center; gap: 3px; }
+.progress-label .legend i { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+.legend .l-num { background: rgba(200, 111, 113, .6); border: 1.5px solid var(--seal-deep); border-radius: 2px !important; transform: rotate(-8deg); }
+.legend .l-op { background: rgba(111, 136, 174, .6); border: 1.5px solid var(--water-deep); border-radius: 2px !important; transform: rotate(-8deg); }
+.legend .l-active { background: rgba(111, 136, 174, .35); border: 1.5px solid var(--ink); box-shadow: none; }
+.clock { font-size: 13px; color: var(--water-deep); text-align: right; margin-top: -2px; }
+
+/* 지도 + 아래 확대 줄 */
+.map-view { display: flex; flex-direction: column; }
+.map-area { position: relative; flex: 1; min-height: 0; }
+.zoom-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; background: var(--paper); border-top: 1px solid rgba(46, 42, 36, .25); }
+.zoom-hint { font-size: 12px; color: var(--ink-soft); }
+.zoom-bar .zoom { position: static; display: flex; border: 1.5px solid var(--ink); border-radius: 4px; overflow: hidden; background: var(--paper-light); }
+.zoom-bar .zoom button { width: 46px; height: 36px; border: 0; background: none; font-size: 20px; font-family: var(--display); }
+.zoom-bar .zoom button + button { border-top: 0; border-left: 1px solid var(--ink-faint); }
+.zoom-bar .zoom button:last-child { width: 56px; font-size: 13px; font-family: var(--ui); }
+
+/* 조각 고르기: 뒤에 그 장소 건물 그림을 35%로 */
+.reveal-stage { position: relative; display: grid; gap: 6px; padding: 12px 0 6px; }
+.reveal-stage > .bldg-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: .35; pointer-events: none; }
+.reveal-stage > :not(.bldg-bg) { position: relative; }
+.choose button .big { color: var(--ink-faint); }
+.choose button.num .big { color: var(--seal); }
+.choose button.op .big { color: var(--water); }
+.card.flip-in { animation: flip .6s ease-out; }
+@keyframes flip { from { transform: rotateY(90deg) scale(1.3); } to { transform: rotateY(0) scale(1); } }
+.photo-preview { width: 100%; max-height: 300px; object-fit: contain; background: var(--paper-deep); border: 1.5px solid var(--ink-soft); }
+.photo-thumb { width: 96px; height: 96px; object-fit: cover; border: 1.5px solid var(--ink-soft); cursor: zoom-in; background: var(--paper-deep); }
+.queue .item.with-photo { grid-template-columns: auto 1fr auto; }
+.photo-full { max-width: 92vw; max-height: 88vh; object-fit: contain; background: #fff; }
+table.status td.clickable { cursor: pointer; text-decoration: underline dotted; }
+.mode { border: 1.5px solid var(--ink-soft); padding: 10px 14px; display: grid; gap: 8px; }
+.mode legend { padding: 0 6px; font-size: 15px; }
+.mode-opt { display: flex; gap: 10px; align-items: flex-start; }
+.mode-opt span { display: grid; gap: 2px; }
+.mode-opt small { font-size: 13px; color: var(--ink-soft); }
+.expr.auto .card { margin-bottom: 14px; }
+.sticker-tool { display: grid; gap: 6px; border-top: 1px dashed var(--ink-faint); padding-top: 12px; }
+.sticker-tool select { width: auto; }
+.sticker-sheet { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6mm; }
+.sticker { border: 1px dashed #999; padding: 4mm; display: grid; justify-items: center; gap: 2mm; break-inside: avoid; }
+.sticker svg { width: 45mm; height: 45mm; }
+.sticker-code { font-size: 11pt; letter-spacing: .25em; }

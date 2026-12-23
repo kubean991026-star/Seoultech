@@ -85,3 +85,29 @@ export function vibrate(pattern = 120) {
 export function charImg(name, cls = '', alt = '') {
   return el('img', { src: `assets/char/${name}.webp`, class: `char ${cls}`.trim(), alt, decoding: 'async' });
 }
+
+// 퀴즈 정답 비교용: 띄어쓰기, 문장부호, 대소문자 차이는 무시
+export function normAnswer(s) {
+  return String(s || '').normalize('NFC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
+}
+
+// 사진을 작게 줄여서 글자(data URL)로 바꾸기 (서버 용량 절약)
+export function compressImage(file, max = 1000, quality = 0.72) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      let q = quality;
+      let out = c.toDataURL('image/jpeg', q);
+      while (out.length > 850000 && q > 0.3) { q -= 0.1; out = c.toDataURL('image/jpeg', q); }
+      resolve(out);
+    };
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
+}

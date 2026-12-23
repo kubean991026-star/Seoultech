@@ -62,9 +62,13 @@ function start() {
     ui.mission.replaceChildren(
       el('h3', {}, x?.title || '미션이 아직 입력되지 않았어요'),
       el('p', {}, x?.text || ''),
-      ...(x ? [el('p', { class: 'note' }, x.type === 'captcha'
-        ? '그림 찾기 미션이에요. 조가 정답을 맞히면 자동으로 도장이 찍혀요.'
-        : `이 장소의 뿔 조각은 빨간 조각(숫자 ${x.number}) 또는 파란 조각(기호 ${OPS[x.op]?.label ?? x.op})이에요.`)] : []),
+      ...(x ? [el('p', { class: 'note' }, {
+        captcha: '그림 찾기 미션이에요. 정답을 맞히면 자동으로 도장이 찍혀요. 안 될 때 요청이 오면 승인해주세요.',
+        quiz: '퀴즈 미션이에요. 정답을 맞히면 자동으로 도장이 찍혀요. 안 될 때 요청이 오면 승인해주세요.',
+        photo: '사진 미션이에요. 조가 보낸 사진을 보고 승인하거나 다시 찍게 해주세요.',
+        scan: 'QR 찾기 미션이에요. 진짜 QR을 찍으면 자동으로 도장이 찍혀요.',
+      }[x.type] || '조가 미션을 마치면 승인해주세요.'),
+      el('p', { class: 'note' }, `이 장소의 조각은 숫자 ${x.number} 또는 기호 ${OPS[x.op]?.label ?? x.op}예요. 학생은 고른 뒤에만 알 수 있으니 미리 알려주지 마세요.`)] : []),
     );
   }).catch(() => {});
 
@@ -126,7 +130,17 @@ function row(r, requested) {
     });
     acts.unshift(again);
   }
-  return el('div', { class: 'item' + (requested ? ' requested' : '') },
+  let photo = null;
+  if (requested && S.mission?.type === 'photo') {
+    photo = el('img', { class: 'photo-thumb', alt: '조가 보낸 사진' });
+    getDoc(doc(db, 'photos', r.id)).then((d) => {
+      if (!d.exists()) { photo.remove(); return; }
+      photo.src = d.data().data;
+      photo.onclick = () => { const w = el('div', { class: 'dialog-wrap', onclick: () => w.remove() }, el('img', { src: d.data().data, class: 'photo-full', alt: '' })); document.body.append(w); };
+    }).catch(() => photo.remove());
+  }
+  return el('div', { class: 'item' + (requested ? ' requested' : '') + (photo ? ' with-photo' : '') },
+    photo,
     el('div', {}, el('div', { class: 't' }, teamName(r.teamId)),
       el('div', { class: 'sub' }, requested ? `${timeText(r.requestedAt)} 요청` : `${timeText(r.scannedAt)} 도착`)),
     el('div', { class: 'acts' }, ...acts));
