@@ -2,12 +2,12 @@
 import {
   db, signIn, configured, isDenied,
   doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where, serverTimestamp,
-} from './fb.js';
-import { $, el, toast, confirmBox, readHash, clearHash, normalizeCode, timeText, vibrate, charImg, normAnswer, compressImage } from './common.js';
-import { STATIONS, LANDMARKS, MAP_W, MAP_H, stationById, BEFORE_SCAN } from './stations.js';
-import { OPS, evaluate, renderValue, toText, cardLabel, autoArrange } from './expr.js';
-import { openScanner } from './scanner.js';
-import { openStoryViewer } from './storyview.js';
+} from './fb.js?v=20261223';
+import { $, el, toast, confirmBox, readHash, clearHash, normalizeCode, timeText, vibrate, charImg, normAnswer, compressImage } from './common.js?v=20261223';
+import { STATIONS, LANDMARKS, MAP_W, MAP_H, stationById, BEFORE_SCAN } from './stations.js?v=20261223';
+import { OPS, evaluate, renderValue, toText, cardLabel, autoArrange } from './expr.js?v=20261223';
+import { openScanner } from './scanner.js?v=20261223';
+import { openStoryViewer } from './storyview.js?v=20261223';
 
 const app = $('#app');
 const S = {

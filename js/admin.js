@@ -2,10 +2,10 @@
 import {
   db, signIn, configured, isDenied,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, writeBatch, serverTimestamp,
-} from './fb.js';
-import { $, el, toast, confirmBox, randomCode, timeText, charImg, normAnswer } from './common.js';
-import { STATIONS, stationById } from './stations.js';
-import { OPS, evaluate, compare, renderValue, cardLabel, autoArrange } from './expr.js';
+} from './fb.js?v=20261223';
+import { $, el, toast, confirmBox, randomCode, timeText, charImg, normAnswer } from './common.js?v=20261223';
+import { STATIONS, stationById } from './stations.js?v=20261223';
+import { OPS, evaluate, compare, renderValue, cardLabel, autoArrange } from './expr.js?v=20261223';
 
 const app = $('#app');
 const S = {

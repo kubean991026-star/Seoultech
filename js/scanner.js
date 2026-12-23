@@ -1,5 +1,5 @@
 // 프로그램 안에서 카메라로 QR 읽기 (vendor/jsQR.js 사용)
-import { el } from './common.js';
+import { el } from './common.js?v=20261223';
 
 export function openScanner({ title = 'QR 찍기', hint = 'QR을 네모 안에 맞춰주세요', onResult }) {
   let stream = null;

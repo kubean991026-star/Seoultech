@@ -1,6 +1,6 @@
 // 전설 그림책 보기
-import { el, charImg } from './common.js';
-import { SCENES as ALL } from './story.js';
+import { el, charImg } from './common.js?v=20261223';
+import { SCENES as ALL } from './story.js?v=20261223';
 
 // [[글자|red]] → 색이 들어간 글자
 function richText(str) {
