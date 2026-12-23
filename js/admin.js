@@ -2,10 +2,10 @@
 import {
   db, signIn, configured, isDenied,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, writeBatch, serverTimestamp,
-} from './fb.js?v=20261223b';
-import { $, el, toast, confirmBox, randomCode, timeText, charImg, normAnswer } from './common.js?v=20261223b';
-import { STATIONS, stationById } from './stations.js?v=20261223b';
-import { OPS, evaluate, compare, renderValue, cardLabel, autoArrange } from './expr.js?v=20261223b';
+} from './fb.js?v=20261223c';
+import { $, el, toast, confirmBox, randomCode, timeText, charImg, normAnswer } from './common.js?v=20261223c';
+import { STATIONS, stationById } from './stations.js?v=20261223c';
+import { OPS, evaluate, compare, renderValue, cardLabel, autoArrange } from './expr.js?v=20261223c';
 
 const app = $('#app');
 const S = {
@@ -16,8 +16,13 @@ const S = {
   codesReady: 0,
   links: null, // 멘토 링크와 건물 코드 (불러온 뒤에만 채워짐)
   demoCode: undefined, // 체험 코드 (불러오기 전에는 undefined)
+  showDemo: (() => { try { return localStorage.getItem('technyong-show-demo') === '1'; } catch { return false; } })(),
 };
 const isDemoTeam = (id) => String(id).startsWith('demo_');
+// 체험 조 요청을 보일지 (실시간 현황의 스위치)
+const visibleTeam = (id) => !isDemoTeam(id) || S.showDemo;
+// 체험 조는 여러 개라 끝 4자리로 구분해요 (체험하는 휴대폰 화면 위에도 같은 글자가 보여요)
+const teamLabel = (id) => (isDemoTeam(id) ? `체험 조 ${String(id).slice(-4).toUpperCase()}` : (S.teams[id]?.name ?? id));
 const DEFAULT_TILES = Array.from({ length: 9 }, (_, i) => `assets/captcha/tile${i + 1}.svg`);
 const BASE = new URL('.', location.href).href;
 const links = {
@@ -120,7 +125,7 @@ const TABS = [
 ];
 
 function renderTabs() {
-  const pending = S.progress.filter((p) => p.status === 'requested' && !isDemoTeam(p.teamId)).length;
+  const pending = S.progress.filter((p) => p.status === 'requested' && visibleTeam(p.teamId)).length;
   ui.tabs.replaceChildren(...TABS.map(([id, label]) => el('button', {
     role: 'tab', 'aria-selected': String(S.tab === id),
     onclick: () => { S.tab = id; render(); },
@@ -524,9 +529,10 @@ async function approveAsAdmin(pid) {
 }
 
 function renderLive() {
-  const teams = teamList();
+  const demoTeams = S.showDemo ? [...new Set(S.progress.map((p) => p.teamId).filter(isDemoTeam))].map((id) => ({ id, name: teamLabel(id), demo: true })) : [];
+  const teams = [...teamList(), ...demoTeams];
   const byKey = Object.fromEntries(S.progress.map((p) => [`${p.teamId}_${p.stationId}`, p]));
-  const pending = S.progress.filter((p) => p.status === 'requested' && !isDemoTeam(p.teamId))
+  const pending = S.progress.filter((p) => p.status === 'requested' && visibleTeam(p.teamId))
     .sort((a, b) => (a.requestedAt?.seconds ?? 0) - (b.requestedAt?.seconds ?? 0));
 
   // 표의 칸을 누르면 그 조, 그 장소를 바로 승인 (자동 승인이 안 될 때 대비)
@@ -570,14 +576,14 @@ function renderLive() {
     }
     return el('div', { class: 'item requested' + (photo ? ' with-photo' : '') },
       photo,
-      el('div', {}, el('div', { class: 't' }, `${S.teams[p.teamId]?.name ?? p.teamId}`),
+      el('div', {}, el('div', { class: 't' }, teamLabel(p.teamId), isDemoTeam(p.teamId) ? el('span', { class: 'tag demo', style: 'margin-left:8px;vertical-align:middle' }, '체험') : ''),
         el('div', { class: 'sub' }, `${stationById[p.stationId]?.name ?? p.stationId}, ${TYPE_LABEL[m?.type || 'mentor']}, ${timeText(p.requestedAt)} 요청`)),
       el('div', { class: 'acts' }, again, approve));
   };
 
   ui.panel.replaceChildren(
     el('div', { class: 'box' },
-      el('h2', {}, '승인 기다리는 조'),
+      el('div', { class: 'inline', style: 'justify-content:space-between' }, el('h2', {}, '승인 기다리는 조'), demoSwitch()),
       el('p', { class: 'hint' }, '사진 미션, 멘토가 없는 장소, 자동 승인이 안 돼서 요청한 조가 여기에 떠요. 사진을 누르면 크게 보여요.'),
       pending.length ? el('div', { class: 'queue' }, ...pending.map(pendingItem)) : el('p', { class: 'empty' }, '없어요.')),
     el('div', { class: 'box' },
@@ -590,6 +596,16 @@ function renderLive() {
           ...STATIONS.map((s) => cell(t, s)),
           el('td', {}, String(S.progress.filter((p) => p.teamId === t.id && p.status === 'approved').length)))))))),
   );
+}
+
+function demoSwitch() {
+  const input = el('input', { type: 'checkbox', checked: S.showDemo });
+  input.addEventListener('change', () => {
+    S.showDemo = input.checked;
+    try { localStorage.setItem('technyong-show-demo', S.showDemo ? '1' : '0'); } catch { /* 저장 안 되는 브라우저 */ }
+    render();
+  });
+  return el('label', { class: 'switch', title: '체험 링크로 들어온 조의 요청도 여기서 승인해볼 수 있어요' }, input, '체험 조 요청도 보기');
 }
 
 function openPhoto(src) {

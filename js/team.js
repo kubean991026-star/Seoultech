@@ -2,12 +2,12 @@
 import {
   db, signIn, configured, isDenied,
   doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where, serverTimestamp,
-} from './fb.js?v=20261223b';
-import { $, el, toast, confirmBox, readHash, clearHash, normalizeCode, timeText, vibrate, charImg, normAnswer, compressImage } from './common.js?v=20261223b';
-import { STATIONS, LANDMARKS, MAP_W, MAP_H, stationById, BEFORE_SCAN } from './stations.js?v=20261223b';
-import { OPS, evaluate, renderValue, toText, cardLabel, autoArrange } from './expr.js?v=20261223b';
-import { openScanner } from './scanner.js?v=20261223b';
-import { openStoryViewer } from './storyview.js?v=20261223b';
+} from './fb.js?v=20261223c';
+import { $, el, toast, confirmBox, readHash, clearHash, normalizeCode, timeText, vibrate, charImg, normAnswer, compressImage } from './common.js?v=20261223c';
+import { STATIONS, LANDMARKS, MAP_W, MAP_H, stationById, BEFORE_SCAN } from './stations.js?v=20261223c';
+import { OPS, evaluate, renderValue, toText, cardLabel, autoArrange } from './expr.js?v=20261223c';
+import { openScanner } from './scanner.js?v=20261223c';
+import { openStoryViewer } from './storyview.js?v=20261223c';
 
 const app = $('#app');
 const S = {
@@ -493,7 +493,7 @@ function refresh() {
   ui.bar.style.width = `${(done / STATIONS.length) * 100}%`;
   const clock = done === STATIONS.length ? '모두 찾았어요, 어의관으로' : gatherText();
   ui.teamTag.replaceChildren(
-    isDemo() ? el('span', { class: 'tag demo' }, '체험') : '',
+    isDemo() ? el('span', { class: 'tag demo', title: '운영진 화면에서는 이 글자로 구분돼요' }, `체험 ${S.uid.slice(-4).toUpperCase()}`) : '',
     clock ? el('span', { class: 'tag clock' }, clock) : '');
 
   ui.notice.hidden = !S.game.notice;

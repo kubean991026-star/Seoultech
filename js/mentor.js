@@ -2,10 +2,10 @@
 import {
   db, signIn, configured, isDenied,
   doc, getDoc, setDoc, updateDoc, onSnapshot, collection, query, where, serverTimestamp,
-} from './fb.js?v=20261223b';
-import { $, el, toast, confirmBox, readHash, clearHash, timeText, vibrate } from './common.js?v=20261223b';
-import { stationById } from './stations.js?v=20261223b';
-import { OPS } from './expr.js?v=20261223b';
+} from './fb.js?v=20261223c';
+import { $, el, toast, confirmBox, readHash, clearHash, timeText, vibrate } from './common.js?v=20261223c';
+import { stationById } from './stations.js?v=20261223c';
+import { OPS } from './expr.js?v=20261223c';
 
 const app = $('#app');
 const S = { uid: null, sid: null, teams: {}, rows: [], mission: null, seenRequests: new Set(), first: true };
