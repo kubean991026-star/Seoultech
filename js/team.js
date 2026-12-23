@@ -2,12 +2,12 @@
 import {
   db, signIn, configured, isDenied,
   doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where, serverTimestamp,
-} from './fb.js?v=20261223';
-import { $, el, toast, confirmBox, readHash, clearHash, normalizeCode, timeText, vibrate, charImg, normAnswer, compressImage } from './common.js?v=20261223';
-import { STATIONS, LANDMARKS, MAP_W, MAP_H, stationById, BEFORE_SCAN } from './stations.js?v=20261223';
-import { OPS, evaluate, renderValue, toText, cardLabel, autoArrange } from './expr.js?v=20261223';
-import { openScanner } from './scanner.js?v=20261223';
-import { openStoryViewer } from './storyview.js?v=20261223';
+} from './fb.js?v=20261223b';
+import { $, el, toast, confirmBox, readHash, clearHash, normalizeCode, timeText, vibrate, charImg, normAnswer, compressImage } from './common.js?v=20261223b';
+import { STATIONS, LANDMARKS, MAP_W, MAP_H, stationById, BEFORE_SCAN } from './stations.js?v=20261223b';
+import { OPS, evaluate, renderValue, toText, cardLabel, autoArrange } from './expr.js?v=20261223b';
+import { openScanner } from './scanner.js?v=20261223b';
+import { openStoryViewer } from './storyview.js?v=20261223b';
 
 const app = $('#app');
 const S = {
@@ -299,12 +299,12 @@ function markerClass(sid) {
 
 // ---------------------------------------------------------------- 메인 화면
 const ui = {};
+// 화면 구성: 얇은 머리(조, 진행, 범례) / 지도(화면을 꽉 채움, 한 곳만 스크롤) / 얇은 바닥(목록, QR, 조각)
+// 장소 목록과 내 조각은 아래에서 올라오는 시트로 열려서 지도를 가리지 않아요.
 function renderShell() {
-  ui.progressLabel = el('div', { class: 'progress-label' });
+  ui.teamTag = el('div', { class: 'tags' });
+  ui.count = el('span', { class: 'count' });
   ui.bar = el('span');
-  ui.clock = el('p', { class: 'clock', hidden: true });
-  ui.segMap = el('button', { 'aria-pressed': 'true', onclick: () => setView('map') }, '지도');
-  ui.segList = el('button', { 'aria-pressed': 'false', onclick: () => setView('list') }, '장소 목록');
   ui.notice = el('div', { class: 'notice-bar', hidden: true, role: 'status' });
 
   ui.markers = el('div');
@@ -314,42 +314,34 @@ function renderShell() {
     ui.markers);
   ui.canvas = canvas;
   ui.mapScroll = el('div', { class: 'map-scroll', 'aria-label': '캠퍼스 지도. 밀어서 움직이고, 두 손가락으로 확대하거나 축소할 수 있어요' }, canvas);
-  // 확대·축소 버튼은 지도 아래 따로 둔 줄에 있어서 지도를 가리지 않아요
   const zoomBtn = (label, aria, fn) => el('button', { 'aria-label': aria, onclick: fn }, label);
-  ui.zoom = el('div', { class: 'zoom-bar' },
-    el('span', { class: 'zoom-hint' }, '두 손가락으로도 확대할 수 있어요'),
-    el('div', { class: 'zoom' },
-      zoomBtn('−', '지도 축소', () => zoomBy(1 / 1.4)),
-      zoomBtn('+', '지도 확대', () => zoomBy(1.4)),
-      zoomBtn('전체', '지도 전체 보기', () => zoomTo(fitWidth()))));
+  ui.zoom = el('div', { class: 'zoom float' },
+    zoomBtn('−', '지도 축소', () => zoomBy(1 / 1.4)),
+    zoomBtn('+', '지도 확대', () => zoomBy(1.4)),
+    zoomBtn('전체', '지도 전체 보기', () => zoomTo(fitWidth())));
   ui.nowBanner = el('button', { class: 'now-banner', hidden: true });
-  ui.mapView = el('div', { class: 'view map-view' },
-    el('div', { class: 'map-area' }, ui.mapScroll, ui.nowBanner),
-    ui.zoom);
+  ui.mapView = el('div', { class: 'view map-view' }, ui.mapScroll, ui.nowBanner, ui.zoom);
 
-  ui.journey = el('ol', { class: 'journey' });
-  ui.listView = el('div', { class: 'view', hidden: true },
-    el('div', { class: 'list-scroll' },
-      el('p', { class: 'list-hint' }, '돌아보는 순서는 자유예요. 장소를 누르면 할 일이 나와요.'),
-      ui.journey));
-
-  ui.pieces = el('div', { class: 'pieces' });
-  ui.actions = el('div', { class: 'actions-row' });
-  ui.bottom = el('div', { class: 'bottom' }, ui.pieces, ui.actions);
+  ui.listBtn = el('button', { class: 'btn nav-btn', onclick: () => openDrawer('list') }, '장소 목록');
+  ui.qrBtn = el('button', { class: 'btn primary qr-btn', onclick: () => scan() }, 'QR 찍기');
+  ui.pieceBtn = el('button', { class: 'btn nav-btn piece-btn' });
+  ui.bottom = el('nav', { class: 'bottom', 'aria-label': '주요 버튼' }, ui.listBtn, ui.qrBtn, ui.pieceBtn);
 
   app.replaceChildren(el('div', { class: 'team-app' },
     el('header', { class: 'topbar' },
       el('div', { class: 'top-row' },
-        el('div', {}, el('div', { class: 'team-name' }, S.teamName), el('h1', {}, '테크뇽의 전설')),
-        el('button', { class: 'btn ghost small', onclick: () => openStoryViewer({ doneLabel: '닫기' }) }, '전설 보기')),
-      el('div', { class: 'progress' }, ui.progressLabel, el('div', { class: 'bar' }, ui.bar), ui.clock),
-      el('div', { class: 'segmented', role: 'group', 'aria-label': '보기 방식' }, ui.segMap, ui.segList)),
-    isDemo() ? el('div', { class: 'demo-bar' },
-      el('span', {}, '체험 모드: QR 없이 열고 직접 승인할 수 있어요.'),
-      el('button', { class: 'btn small ghost', onclick: demoReset }, '처음부터')) : null,
+        el('div', { class: 'who' }, el('strong', { class: 'team-name' }, S.teamName), ui.teamTag),
+        el('button', { class: 'btn ghost small story-btn', onclick: () => openStoryViewer({ doneLabel: '닫기' }) }, '전설')),
+      el('div', { class: 'progress-row' },
+        ui.count,
+        el('div', { class: 'bar', role: 'progressbar', 'aria-label': '찾은 조각' }, ui.bar),
+        el('span', { class: 'legend', 'aria-hidden': 'true' },
+          el('span', {}, el('i', { class: 'l-todo' }), '아직'),
+          el('span', {}, el('i', { class: 'l-active' }), '진행'),
+          el('span', {}, el('i', { class: 'l-num' }), '숫자'),
+          el('span', {}, el('i', { class: 'l-op' }), '기호')))),
     ui.notice,
     ui.mapView,
-    ui.listView,
     ui.bottom));
 
   setupPinch();
@@ -358,6 +350,57 @@ function renderShell() {
     ui.mapScroll.scrollTop = (ui.mapScroll.scrollHeight - ui.mapScroll.clientHeight) / 2;
   });
   refresh();
+}
+
+// ---------------------------------------------------------------- 아래에서 올라오는 시트 (장소 목록, 내 조각)
+let drawer = null;
+let drawerKind = null;
+function openDrawer(kind) {
+  drawerKind = kind;
+  if (!drawer) {
+    drawer = el('div', { class: 'drawer', role: 'dialog', 'aria-modal': 'true' });
+    const wrap = el('div', { class: 'drawer-wrap', onclick: (e) => { if (e.target === wrap) closeDrawer(); } }, drawer);
+    document.body.append(wrap);
+  }
+  renderDrawer();
+}
+function closeDrawer() {
+  drawer?.parentElement.remove();
+  drawer = null;
+  drawerKind = null;
+}
+function renderDrawer() {
+  if (!drawer) return;
+  const head = (title) => el('div', { class: 'drawer-head' }, el('span', { class: 'grip', 'aria-hidden': 'true' }),
+    el('h2', {}, title), el('button', { class: 'close-x drawer-close', 'aria-label': '닫기', onclick: closeDrawer }, '×'));
+  if (drawerKind === 'list') {
+    drawer.replaceChildren(
+      head('장소 목록'),
+      el('p', { class: 'help' }, '돌아보는 순서는 자유예요. 장소를 누르면 할 일이 나와요.'),
+      isDemo() ? el('div', { class: 'demo-row' }, el('span', {}, '체험 모드: QR 없이 열고 직접 승인할 수 있어요.'),
+        el('button', { class: 'btn small ghost', onclick: demoReset }, '처음부터')) : '',
+      el('ol', { class: 'journey' }, ...STATIONS.map((s) => {
+        const chip = chipOf(s.id);
+        const step = stepOf(s.id);
+        return el('li', { class: step === 4 ? 'done' : step > 0 ? 'active' : '' },
+          el('button', { onclick: () => { closeDrawer(); openStation(s.id); } },
+            el('span', { class: 'num' }, String(s.no)),
+            el('span', {}, el('span', { class: 'name' }, s.name), el('span', { class: 'place' }, s.place)),
+            el('span', { class: `chip ${chip.cls}` }, chip.text)));
+      })));
+    return;
+  }
+  // 내 조각: 얻은 순서대로, 자동 방식이면 지금까지의 수식도 미리 보여줌
+  const pieces = piecesInOrder();
+  const preview = S.game.finalMode !== 'free' && pieces.length ? autoArrange(pieces) : null;
+  drawer.replaceChildren(
+    head('내 조각'),
+    el('p', { class: 'help' }, pieces.length ? '얻은 순서대로 놓여 있어요.' : '도장을 받으면 여기에 조각이 모여요.'),
+    el('div', { class: 'hand' }, ...pieces.map((c) => el('span', { class: `card ${c.kind === 'op' ? 'op' : ''}` }, cardLabel(c),
+      el('span', { class: 'from' }, stationById[c.sid].name)))),
+    preview && preview.used.length ? el('p', { class: 'help', style: 'margin-top:14px' },
+      `지금까지 이어지는 수식: ${preview.used.map(cardLabel).join(' ')}`) : '',
+    canFinal() ? el('button', { class: 'btn seal block', style: 'margin-top:12px', onclick: () => { closeDrawer(); openFinal(); } }, '소원의 수식 만들기') : '');
 }
 
 // ---------------------------------------------------------------- 지도 확대/축소
@@ -424,7 +467,7 @@ function gatherText() {
   if (min >= 60) return `${t}까지 어의관 집결`;
   return `어의관 집결까지 ${min}분`;
 }
-setInterval(() => { if (ui.progressLabel) refresh(); }, 30000);
+setInterval(() => { if (ui.count) refresh(); }, 30000);
 
 async function demoReset() {
   const ok = await confirmBox({ title: '체험을 처음부터 할까요?', body: '이 휴대폰의 체험 기록(도장, 조각, 제출한 수식)이 모두 지워져요.', ok: '처음부터', danger: true });
@@ -438,13 +481,6 @@ async function demoReset() {
   } catch { toast('지우지 못했어요. 다시 눌러주세요.', 'error'); }
 }
 
-function setView(v) {
-  S.view = v;
-  ui.mapView.hidden = v !== 'map';
-  ui.listView.hidden = v !== 'list';
-  ui.segMap.setAttribute('aria-pressed', String(v === 'map'));
-  ui.segList.setAttribute('aria-pressed', String(v === 'list'));
-}
 
 function pos(p) {
   return `left:${(p.x / MAP_W * 100).toFixed(2)}%;top:${(p.y / MAP_H * 100).toFixed(2)}%`;
@@ -453,16 +489,12 @@ function pos(p) {
 function refresh() {
   if (!ui.markers) return;
   const done = STATIONS.filter((s) => stepOf(s.id) === 4).length;
-  ui.progressLabel.replaceChildren(el('span', {}, '찾은 조각 ', el('b', {}, `${done} / ${STATIONS.length}`)),
-    el('span', { class: 'legend', 'aria-hidden': 'true' },
-      el('span', {}, el('i', { class: 'l-todo' }), '아직'),
-      el('span', {}, el('i', { class: 'l-active' }), '진행'),
-      el('span', {}, el('i', { class: 'l-num' }), '숫자'),
-      el('span', {}, el('i', { class: 'l-op' }), '기호')));
-  const clock = done === STATIONS.length ? '조각을 모두 찾았어요. 어의관으로 가세요' : gatherText();
-  ui.clock.hidden = !clock;
-  ui.clock.textContent = clock;
+  ui.count.replaceChildren('찾은 조각 ', el('b', {}, String(done)), ` / ${STATIONS.length}`);
   ui.bar.style.width = `${(done / STATIONS.length) * 100}%`;
+  const clock = done === STATIONS.length ? '모두 찾았어요, 어의관으로' : gatherText();
+  ui.teamTag.replaceChildren(
+    isDemo() ? el('span', { class: 'tag demo' }, '체험') : '',
+    clock ? el('span', { class: 'tag clock' }, clock) : '');
 
   ui.notice.hidden = !S.game.notice;
   ui.notice.textContent = S.game.notice || '';
@@ -473,35 +505,26 @@ function refresh() {
     onclick: () => openStation(s.id),
   }, el('span', { class: 'disc' }, String(s.no)), p.label ? el('span', { class: 'label' }, p.label) : null))));
 
-  // 지금 하던 장소가 있으면 지도 위에 바로가기
+  // 하다 만 장소가 있으면 지도 위에 바로가기
   const current = STATIONS.find((s) => [1, 2, 3].includes(stepOf(s.id)));
   ui.nowBanner.hidden = !current;
   if (current) {
-    const msg = { 1: '미션 중이에요', 2: '멘토 확인을 기다려요', 3: '조각을 골라주세요' }[stepOf(current.id)];
+    const msg = { 1: '미션 중이에요', 2: '확인을 기다려요', 3: '조각을 골라주세요' }[stepOf(current.id)];
     ui.nowBanner.replaceChildren(el('span', {}, el('b', {}, current.name), ` ${msg}`), el('span', { 'aria-hidden': 'true' }, '열기'));
     ui.nowBanner.onclick = () => openStation(current.id);
   }
 
-  ui.journey.replaceChildren(...STATIONS.map((s) => {
-    const chip = chipOf(s.id);
-    const cls = markerClass(s.id);
-    return el('li', { class: cls },
-      el('button', { onclick: () => openStation(s.id) },
-        el('span', { class: 'num' }, String(s.no)),
-        el('span', {}, el('span', { class: 'name' }, s.name), el('span', { class: 'place' }, s.place)),
-        el('span', { class: `chip ${chip.cls}` }, chip.text)));
-  }));
-
-  const pieces = piecesInOrder();
-  ui.pieces.replaceChildren(el('span', { class: 'pieces-label' }, '내 조각'),
-    ...(pieces.length
-      ? pieces.map((c) => el('span', { class: `card ${c.kind === 'op' ? 'op' : ''}`, title: stationById[c.sid].name }, cardLabel(c)))
-      : [el('span', { class: 'empty' }, '도장을 받으면 여기에 모여요')]));
-
-  ui.actions.replaceChildren(...(canFinal()
-    ? [el('button', { class: 'btn', onclick: () => scan() }, 'QR 찍기'),
-      el('button', { class: 'btn seal', onclick: openFinal }, '소원의 수식 만들기')]
-    : [el('button', { class: 'btn primary', onclick: () => scan() }, 'QR 찍기')]));
+  const n = piecesInOrder().length;
+  if (canFinal()) {
+    ui.pieceBtn.className = 'btn seal nav-btn piece-btn';
+    ui.pieceBtn.replaceChildren('소원의 수식');
+    ui.pieceBtn.onclick = openFinal;
+  } else {
+    ui.pieceBtn.className = 'btn nav-btn piece-btn';
+    ui.pieceBtn.replaceChildren('내 조각 ', el('b', { class: 'piece-count' }, String(n)));
+    ui.pieceBtn.onclick = () => openDrawer('pieces');
+  }
+  if (drawer) renderDrawer();
 }
 
 // ---------------------------------------------------------------- QR
@@ -763,8 +786,10 @@ function fallbackRequest(sid) {
 
 // 퀴즈(단답형) 미션: 정답 목록 중 하나와 같으면 바로 도장
 let quizLock = 0;
+const quizDraft = {}; // 화면이 다시 그려져도 쓰던 답이 지워지지 않게
 function quizBox(sid) {
-  const input = el('input', { type: 'text', autocomplete: 'off', placeholder: '정답 입력', 'aria-label': '정답' });
+  const input = el('input', { type: 'text', autocomplete: 'off', placeholder: '정답 입력', 'aria-label': '정답', value: quizDraft[sid] || '' });
+  input.addEventListener('input', () => { quizDraft[sid] = input.value; });
   const left = Math.ceil((quizLock - Date.now()) / 1000);
   const go = el('button', { class: 'btn seal', disabled: left > 0 }, left > 0 ? `${left}초` : '정답 확인');
   const submit = async () => {

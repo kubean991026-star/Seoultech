@@ -2,10 +2,10 @@
 import {
   db, signIn, configured, isDenied,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, collection, writeBatch, serverTimestamp,
-} from './fb.js?v=20261223';
-import { $, el, toast, confirmBox, randomCode, timeText, charImg, normAnswer } from './common.js?v=20261223';
-import { STATIONS, stationById } from './stations.js?v=20261223';
-import { OPS, evaluate, compare, renderValue, cardLabel, autoArrange } from './expr.js?v=20261223';
+} from './fb.js?v=20261223b';
+import { $, el, toast, confirmBox, randomCode, timeText, charImg, normAnswer } from './common.js?v=20261223b';
+import { STATIONS, stationById } from './stations.js?v=20261223b';
+import { OPS, evaluate, compare, renderValue, cardLabel, autoArrange } from './expr.js?v=20261223b';
 
 const app = $('#app');
 const S = {
@@ -147,6 +147,14 @@ async function commitInChunks(writes) {
 }
 
 // 체험 조는 목록, 현황, 순위에서 빼요
+// 화면이 다시 그려져도 입력하던 값이 남도록 (저장하기 전까지)
+const drafts = {};
+function draftInput(key, input) {
+  if (drafts[key] != null) input.value = drafts[key];
+  input.addEventListener('input', () => { drafts[key] = input.value; });
+  return input;
+}
+
 const teamList = () => Object.entries(S.teams).map(([id, t]) => ({ id, ...t }))
   .filter((t) => !isDemoTeam(t.id)).sort((a, b) => (a.no ?? 0) - (b.no ?? 0));
 
@@ -168,7 +176,7 @@ async function ensureJoinCodes(ids) {
 // ---------------------------------------------------------------- 준비하기
 function renderPrep() {
   const teams = teamList();
-  const countInput = el('input', { type: 'number', min: '1', max: '60', value: String(teams.length || 20) });
+  const countInput = draftInput('teamCount', el('input', { type: 'number', min: '1', max: '60', value: String(teams.length || 20) }));
 
   const makeTeams = async () => {
     const n = Math.max(1, Math.min(60, parseInt(countInput.value, 10) || 0));
@@ -264,7 +272,7 @@ function demoBox() {
     getDoc(doc(db, 'demoSecret', 'main')).then((d) => { S.demoCode = d.exists() ? d.data().code : ''; render(); })
       .catch(() => { S.demoCode = ''; render(); });
   }
-  const input = el('input', { type: 'text', maxlength: '12', placeholder: '예: ST27DEMO', value: S.demoCode || '', style: 'max-width:220px;text-transform:uppercase' });
+  const input = draftInput('demoCode', el('input', { type: 'text', maxlength: '12', placeholder: '예: ST27DEMO', value: S.demoCode || '', style: 'max-width:220px;text-transform:uppercase' }));
   const save = async (code) => {
     const c = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (c && c.length < 4) { toast('체험 코드는 4자 이상으로 정해주세요.', 'error'); return; }
@@ -666,8 +674,8 @@ function renderFinal() {
   };
   const gather = el('input', { type: 'time', value: S.game.gatherAt || '', style: 'width:140px' });
   const saveGather = () => updateDoc(doc(db, 'config', 'game'), { gatherAt: gather.value || '' }).then(() => toast(gather.value ? `집결 시각을 ${gather.value}로 정했어요` : '집결 시각을 지웠어요'));
-  const notice = el('input', { type: 'text', value: S.game.notice || '', placeholder: '예: 비가 와서 운동장 미션은 체육관 안에서 해요' });
-  const saveNotice = () => updateDoc(doc(db, 'config', 'game'), { notice: notice.value.trim() }).then(() => toast('공지를 바꿨어요'));
+  const notice = draftInput('notice', el('input', { type: 'text', value: S.game.notice || '', placeholder: '예: 비가 와서 운동장 미션은 체육관 안에서 해요' }));
+  const saveNotice = () => { drafts.notice = notice.value; return updateDoc(doc(db, 'config', 'game'), { notice: notice.value.trim() }).then(() => toast('공지를 바꿨어요')); };
 
   ui.panel.replaceChildren(
     el('div', { class: 'box' },
